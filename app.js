@@ -977,6 +977,9 @@ logoutBtn.addEventListener('click', async () => {
   }
   localStorage.removeItem(STAY_SIGNED_IN_KEY);
   currentUser = null;
+  invalidateAdminAccountSetupStatuses();
+  adminGroupState.dirty = true;
+  adminGroupState.initialized = false;
   dashboardScreen.classList.remove('active');
   authScreen.classList.add('active');
 });
@@ -3230,6 +3233,7 @@ document.getElementById('appoint-director-form').addEventListener('submit', asyn
       }
     }
 
+    invalidateAdminAccountSetupStatuses();
     await renderSuperAdminPanel();
     await renderTeam();
     await renderResources();
@@ -3239,36 +3243,22 @@ document.getElementById('appoint-director-form').addEventListener('submit', asyn
   }
 });
 
-async function loadAllGroupsFromSupabase() {
-  const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
+function loadLocalGroupsFromStorage() {
   const groupsByName = new Map();
   const cachedGroupIds = JSON.parse(localStorage.getItem('evangelism_group_ids') || '{}');
-
-  if (supabase) {
-    try {
-      const { data, error } = await supabase
-        .from('groups')
-        .select('id, name, country');
-      if (error) throw new Error(error.message);
-      const localCountries = JSON.parse(localStorage.getItem('evangelism_group_countries') || '{}');
-      (data || []).forEach(group => {
-        if (group.name) {
-          groupsByName.set(group.name, {
-            id: group.id,
-            name: group.name,
-            country: group.country || localCountries[group.name] || ''
-          });
-        }
-      });
-    } catch (e) {
-      console.warn('Group fetch failed:', e);
-    }
-  }
+  const localCountries = JSON.parse(localStorage.getItem('evangelism_group_countries') || '{}');
+  const cachedTimezones = JSON.parse(localStorage.getItem('evangelism_group_timezones') || '{}');
 
   const addGroupName = name => {
     if (name && name !== 'System' && !groupsByName.has(name)) {
-      const localCountries = JSON.parse(localStorage.getItem('evangelism_group_countries') || '{}');
-      groupsByName.set(name, { id: cachedGroupIds[name] || null, name, country: localCountries[name] || '' });
+      const id = cachedGroupIds[name] || null;
+      groupsByName.set(name, {
+        id,
+        name,
+        country: localCountries[name] || '',
+        timezone: id ? cachedTimezones[id] || 'UTC' : 'UTC',
+        created_at: null
+      });
     }
   };
   const team = getStoredArray('evangelism_team');
@@ -3285,31 +3275,7 @@ async function loadAllGroupsFromSupabase() {
   const events = getStoredArray('evangelism_events');
   events.forEach(e => addGroupName(e.groupName));
 
-  return Array.from(groupsByName.values()).sort((a, b) => a.name.localeCompare(b.name));
-}
-
-async function loadNeedGodGroupCategories(groups) {
-  const categoriesByName = new Map();
-  const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
-  if (!supabase) {
-    const localCategories = JSON.parse(localStorage.getItem('evangelism_needgod_groups') || '{}');
-    groups.forEach(group => {
-      categoriesByName.set(group.name, Boolean(localCategories[group.name]));
-    });
-    return categoriesByName;
-  }
-
-  const { data, error } = await supabase
-    .from('admin_group_categories')
-    .select('group_id, needgod_net');
-  if (error) throw new Error(error.message);
-
-  const groupNamesById = new Map(groups.filter(group => group.id).map(group => [String(group.id), group.name]));
-  (data || []).forEach(category => {
-    const groupName = groupNamesById.get(String(category.group_id));
-    if (groupName) categoriesByName.set(groupName, Boolean(category.needgod_net));
-  });
-  return categoriesByName;
+  return Array.from(groupsByName.values());
 }
 
 async function saveNeedGodGroupCategory(groupName, groupId, needGodNet) {
@@ -3655,60 +3621,227 @@ window.deleteGroupOnly = async function(groupName) {
   }
 };
 
-async function renderSuperAdminPanel() {
+const ADMIN_GROUP_PAGE_SIZE = 10;
+const adminGroupState = {
+  offset: 0,
+  hasMore: true,
+  loadedCount: 0,
+  requestId: 0,
+  initialized: false,
+  dirty: true,
+  loading: false
+};
+let adminAccountSetupStatuses = null;
+let adminAccountSetupStatusLoaded = false;
+let adminGroupSearchTimer = null;
+
+function invalidateAdminAccountSetupStatuses() {
+  adminAccountSetupStatuses = null;
+  adminAccountSetupStatusLoaded = false;
+}
+
+async function renderSuperAdminPanel({ reset = true } = {}) {
   if (!ensureUserSession() || currentUser.role !== 'super_admin') return;
 
-  const team = await loadTeamDataFromSupabase();
-  const allGroups = await loadAllGroupsFromSupabase();
+  const disclosure = document.getElementById('admin-groups-disclosure');
   const directorList = document.getElementById('director-list');
   const loginStatusWarning = document.getElementById('admin-login-status-warning');
   const categoryStatusWarning = document.getElementById('admin-category-status-warning');
-  directorList.innerHTML = '';
-  loginStatusWarning.hidden = true;
-  categoryStatusWarning.hidden = true;
+  const status = document.getElementById('admin-group-status');
+  const loadMoreButton = document.getElementById('admin-load-more-groups');
 
-  let loginStatuses = null;
-  try {
-    loginStatuses = await loadAdminAccountSetupStatuses();
-  } catch (error) {
-    console.warn('Unable to load account setup status:', error);
-    loginStatusWarning.textContent = 'Account setup status is unavailable. Run the updated supabase-schema.sql in the Supabase SQL editor.';
-    loginStatusWarning.hidden = false;
-  }
-
-  let needGodCategories = new Map();
-  let needGodCategoriesAvailable = true;
-  try {
-    needGodCategories = await loadNeedGodGroupCategories(allGroups);
-  } catch (error) {
-    console.warn('Unable to load private group categories:', error);
-    needGodCategoriesAvailable = false;
-    categoryStatusWarning.textContent = 'Private group categories are unavailable. Run the updated supabase-schema.sql in the Supabase SQL editor.';
-    categoryStatusWarning.hidden = false;
-  }
-
-  if (allGroups.length === 0) {
-    directorList.innerHTML = '<li class="empty-state">No groups created yet.</li>';
+  if (!disclosure.open) {
+    adminGroupState.dirty = true;
     return;
   }
 
-  allGroups.forEach((group, groupIndex) => {
-    const groupName = group.name;
-    const director = team.find(m => m.groupName === groupName && (m.role === 'director' || m.role === 'super_admin'));
-    const membersCount = team.filter(m => m.groupName === groupName).length;
+  if (reset) {
+    adminGroupState.offset = 0;
+    adminGroupState.hasMore = true;
+    adminGroupState.loadedCount = 0;
+    adminGroupState.requestId += 1;
+    adminGroupState.initialized = false;
+    directorList.innerHTML = '';
+    loginStatusWarning.hidden = true;
+    categoryStatusWarning.hidden = true;
+  } else if (adminGroupState.loading || !adminGroupState.hasMore) {
+    return;
+  }
+
+  const requestId = ++adminGroupState.requestId;
+  adminGroupState.loading = true;
+  loadMoreButton.disabled = true;
+  loadMoreButton.hidden = true;
+  status.textContent = 'Loading groups...';
+
+  try {
+    const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
+    const search = document.getElementById('admin-group-search').value.trim();
+    const country = document.getElementById('admin-group-country-filter').value.trim();
+    const timezone = document.getElementById('admin-group-timezone-filter').value.trim();
+    const sort = document.getElementById('admin-group-sort').value;
+    const offset = reset ? 0 : adminGroupState.offset;
+    let groups;
+
+  if (supabase) {
+    let request = supabase
+      .from('groups')
+      .select('id, name, country, timezone, created_at');
+    if (search) request = request.ilike('name', `%${search}%`);
+    if (country) request = request.ilike('country', `%${country}%`);
+    if (timezone) request = request.ilike('timezone', `%${timezone}%`);
+
+    const sortOptions = {
+      newest: ['created_at', false],
+      oldest: ['created_at', true],
+      'name-asc': ['name', true],
+      'name-desc': ['name', false],
+      country: ['country', true],
+      timezone: ['timezone', true]
+    };
+    const [sortColumn, ascending] = sortOptions[sort] || sortOptions.newest;
+    request = request
+      .order(sortColumn, { ascending, nullsFirst: false })
+      .order('name', { ascending: true })
+      .range(offset, offset + ADMIN_GROUP_PAGE_SIZE - 1);
+
+    const { data, error } = await request;
+    if (error) throw new Error(error.message);
+    groups = data || [];
+  } else {
+    groups = loadLocalGroupsFromStorage();
+    const normalize = value => String(value || '').toLocaleLowerCase();
+    groups = groups.filter(group => (
+      (!search || normalize(group.name).includes(normalize(search)))
+      && (!country || normalize(group.country).includes(normalize(country)))
+      && (!timezone || normalize(group.timezone).includes(normalize(timezone)))
+    ));
+    groups.sort((first, second) => {
+      if (sort === 'name-asc') return first.name.localeCompare(second.name);
+      if (sort === 'name-desc') return second.name.localeCompare(first.name);
+      if (sort === 'country') return (first.country || '').localeCompare(second.country || '');
+      if (sort === 'timezone') return (first.timezone || '').localeCompare(second.timezone || '');
+      if (first.created_at && second.created_at) {
+        const dateOrder = Date.parse(second.created_at) - Date.parse(first.created_at);
+        return sort === 'oldest' ? -dateOrder : dateOrder;
+      }
+      return first.name.localeCompare(second.name);
+    });
+    groups = groups.slice(offset, offset + ADMIN_GROUP_PAGE_SIZE);
+  }
+
+  const categoryStatusById = new Map();
+  let needGodCategoriesAvailable = true;
+  const groupIds = groups.map(group => group.id).filter(Boolean);
+  if (supabase && groupIds.length) {
+    try {
+      const { data, error } = await supabase
+        .from('admin_group_categories')
+        .select('group_id, needgod_net')
+        .in('group_id', groupIds);
+      if (error) throw new Error(error.message);
+      (data || []).forEach(category => {
+        categoryStatusById.set(String(category.group_id), Boolean(category.needgod_net));
+      });
+    } catch (error) {
+      console.warn('Unable to load private group categories:', error);
+      needGodCategoriesAvailable = false;
+    }
+  } else {
+    const localCategories = JSON.parse(localStorage.getItem('evangelism_needgod_groups') || '{}');
+    groups.forEach(group => {
+      categoryStatusById.set(String(group.id || group.name), Boolean(localCategories[group.name]));
+    });
+  }
+
+  if (requestId !== adminGroupState.requestId) return;
+
+  let team;
+  if (supabase && groupIds.length) {
+    const { data, error } = await supabase
+      .from('users')
+      .select('id, full_name, email, role, group_id')
+      .in('group_id', groupIds);
+    if (error) throw new Error(error.message);
+    const groupNamesById = new Map(groups.map(group => [String(group.id), group.name]));
+    team = (data || []).map(user => ({
+      id: user.id,
+      name: user.full_name,
+      email: user.email,
+      role: user.role,
+      groupName: groupNamesById.get(String(user.group_id)) || ''
+    }));
+  } else if (supabase) {
+    team = [];
+  } else {
+    team = getStoredArray('evangelism_team').filter(member =>
+      groups.some(group => group.name === member.groupName));
+  }
+
+  if (!adminAccountSetupStatusLoaded && supabase
+    && team.some(member => member.role === 'director' || member.role === 'super_admin')) {
+    try {
+      adminAccountSetupStatuses = await loadAdminAccountSetupStatuses();
+    } catch (error) {
+      console.warn('Unable to load account setup status:', error);
+      loginStatusWarning.textContent = 'Account setup status is unavailable. Run the updated supabase-schema.sql in the Supabase SQL editor.';
+      loginStatusWarning.hidden = false;
+    }
+    adminAccountSetupStatusLoaded = true;
+  }
+
+  if (requestId !== adminGroupState.requestId) return;
+
+  const needGodFilter = document.getElementById('admin-group-needgod-filter').value;
+  const matchingGroups = groups.filter(group => {
+    const key = String(group.id || group.name);
+    const isNeedGod = categoryStatusById.get(key) === true;
+    return needGodFilter === 'all'
+      || (needGodFilter === 'yes' && isNeedGod)
+      || (needGodFilter === 'no' && !isNeedGod);
+  });
+  const groupIndexOffset = adminGroupState.offset;
+  adminGroupState.offset += groups.length;
+  adminGroupState.loadedCount += matchingGroups.length;
+  adminGroupState.hasMore = groups.length === ADMIN_GROUP_PAGE_SIZE;
+  adminGroupState.initialized = true;
+  adminGroupState.dirty = false;
+
+  if (groups.length && !needGodCategoriesAvailable) {
+    categoryStatusWarning.textContent = 'Private group categories are unavailable. Run the updated supabase-schema.sql in the Supabase SQL editor.';
+    categoryStatusWarning.hidden = false;
+  } else {
+    categoryStatusWarning.hidden = true;
+  }
+
+  if (!groups.length && reset) {
+    directorList.innerHTML = '<li class="empty-state">No groups match these filters.</li>';
+  } else if (!matchingGroups.length && !directorList.children.length) {
+    const emptyMessage = adminGroupState.hasMore
+      ? 'No groups match in this batch. Load more groups to continue.'
+      : 'No groups match these filters.';
+    directorList.innerHTML = `<li class="empty-state">${emptyMessage}</li>`;
+  } else if (directorList.querySelector('.empty-state')) {
+    directorList.innerHTML = '';
+  }
+
+  matchingGroups.forEach((group, index) => {
+  const groupName = group.name;
+  const director = team.find(m => m.groupName === groupName && (m.role === 'director' || m.role === 'super_admin'));
+  const membersCount = team.filter(m => m.groupName === groupName).length;
 
     const li = document.createElement('li');
     li.className = 'log-item';
     li.style.cursor = 'pointer';
     li.title = `Open ${groupName} as director view`;
-    const isActive = currentUser.role === 'super_admin' && activeGroupName === groupName;
+    const isActive = activeGroupName === groupName;
 
     const headerDiv = document.createElement('div');
     headerDiv.className = 'log-item-header';
 
     if (director) {
       const roleLabel = director.role === 'super_admin' ? 'System Admin & Director' : 'Director';
-      const isAccountSetup = loginStatuses && loginStatuses.get(String(director.id));
+      const isAccountSetup = adminAccountSetupStatuses && adminAccountSetupStatuses.get(String(director.id));
       const setupLabel = isAccountSetup === false
         ? '<span class="login-setup-badge">Account Not Setup</span>'
         : '';
@@ -3731,12 +3864,13 @@ async function renderSuperAdminPanel() {
 
     const countryRow = document.createElement('p');
     countryRow.className = 'log-item-notes';
-    countryRow.textContent = `Country: ${group.country || 'Not set'}`;
+    countryRow.textContent = `Country: ${group.country || 'Not set'} | Timezone: ${group.timezone || 'UTC'}`;
     li.appendChild(countryRow);
 
     const countryForm = document.createElement('form');
     countryForm.className = 'group-country-form';
     const countryLabel = document.createElement('label');
+    const groupIndex = groupIndexOffset + index;
     countryLabel.htmlFor = `group-country-${groupIndex}`;
     countryLabel.textContent = 'Group country';
     const countryInput = document.createElement('input');
@@ -3775,7 +3909,7 @@ async function renderSuperAdminPanel() {
     const categoryInput = document.createElement('input');
     categoryInput.type = 'checkbox';
     categoryInput.id = `needgod-category-${groupIndex}`;
-    categoryInput.checked = needGodCategories.get(groupName) === true;
+    categoryInput.checked = categoryStatusById.get(String(group.id || group.name)) === true;
     categoryInput.disabled = !needGodCategoriesAvailable;
     const categoryLabel = document.createElement('label');
     categoryLabel.htmlFor = categoryInput.id;
@@ -3862,8 +3996,50 @@ async function renderSuperAdminPanel() {
     });
 
     directorList.appendChild(li);
-  });
+    });
+
+    status.textContent = `Showing ${adminGroupState.loadedCount} matching group${adminGroupState.loadedCount === 1 ? '' : 's'} (${adminGroupState.offset} loaded).`;
+    loadMoreButton.hidden = !adminGroupState.hasMore;
+    loadMoreButton.disabled = false;
+  } catch (error) {
+    if (requestId !== adminGroupState.requestId) return;
+    console.warn('Unable to load admin groups:', error);
+    adminGroupState.dirty = true;
+    status.textContent = `Unable to load groups: ${error.message}`;
+    loadMoreButton.hidden = true;
+    loadMoreButton.disabled = false;
+  } finally {
+    if (requestId === adminGroupState.requestId) {
+      adminGroupState.loading = false;
+    }
+  }
 }
+
+document.getElementById('admin-groups-disclosure').addEventListener('toggle', event => {
+  if (event.currentTarget.open && adminGroupState.dirty) {
+    renderSuperAdminPanel({ reset: true });
+  }
+});
+
+document.getElementById('admin-load-more-groups').addEventListener('click', () => {
+  renderSuperAdminPanel({ reset: false });
+});
+
+document.getElementById('admin-group-search').addEventListener('input', () => {
+  clearTimeout(adminGroupSearchTimer);
+  adminGroupSearchTimer = setTimeout(() => renderSuperAdminPanel({ reset: true }), 250);
+});
+
+['admin-group-country-filter', 'admin-group-timezone-filter'].forEach(id => {
+  document.getElementById(id).addEventListener('input', () => {
+    clearTimeout(adminGroupSearchTimer);
+    adminGroupSearchTimer = setTimeout(() => renderSuperAdminPanel({ reset: true }), 250);
+  });
+});
+
+['admin-group-sort', 'admin-group-needgod-filter'].forEach(id => {
+  document.getElementById(id).addEventListener('change', () => renderSuperAdminPanel({ reset: true }));
+});
 
 // --- USER EDIT & DELETE MODAL (SUPER ADMIN & DIRECTORS) ---
 window.openEditUserModal = async function(userId) {
@@ -3984,7 +4160,10 @@ document.getElementById('edit-user-form').addEventListener('submit', async (e) =
 
     document.getElementById('edit-user-modal').classList.remove('active');
     await renderTeam();
-    if (currentUser && currentUser.role === 'super_admin') await renderSuperAdminPanel();
+    if (currentUser && currentUser.role === 'super_admin') {
+      invalidateAdminAccountSetupStatuses();
+      await renderSuperAdminPanel();
+    }
   } catch (error) {
     console.warn('User edit failed:', error);
     alert('Unable to update this user right now.');
@@ -4087,7 +4266,10 @@ window.deleteUser = async function(userId, groupNameToDelete = null) {
     localStorage.setItem('evangelism_team', JSON.stringify(localTeam));
 
     await renderTeam();
-    if (currentUser && currentUser.role === 'super_admin') await renderSuperAdminPanel();
+    if (currentUser && currentUser.role === 'super_admin') {
+      invalidateAdminAccountSetupStatuses();
+      await renderSuperAdminPanel();
+    }
   } catch (error) {
     console.warn('User deletion failed:', error);
     alert('Unable to delete this user right now.');

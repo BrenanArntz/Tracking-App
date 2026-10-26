@@ -1019,6 +1019,30 @@ textarea {
   padding: 0 0 0 18px;
 }
 
+.admin-groups-disclosure > summary {
+  cursor: pointer;
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.admin-groups-content {
+  margin-top: 14px;
+}
+
+.admin-group-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0 12px;
+}
+
+.admin-group-filters .form-group {
+  min-width: 0;
+}
+
+#admin-load-more-groups {
+  margin-top: 12px;
+}
+
 .witness-chats-list li + li {
   margin-top: 6px;
 }

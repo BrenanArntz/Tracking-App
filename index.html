@@ -478,15 +478,50 @@
             </form>
           </div>
 
-          <div class="card">
-            <h3>All Local Groups & Directors</h3>
-            <p class="subtitle">NeedGod.net group categories are only visible to System Admins.</p>
-            <p id="admin-login-status-warning" class="login-status-warning" hidden></p>
-            <p id="admin-category-status-warning" class="login-status-warning" hidden></p>
-            <ul id="director-list" class="log-list">
-              <li class="empty-state">No directors assigned yet.</li>
-            </ul>
-          </div>
+          <details id="admin-groups-disclosure" class="card admin-groups-disclosure">
+            <summary>All Local Groups & Directors</summary>
+            <div class="admin-groups-content">
+              <p class="subtitle">NeedGod.net group categories are only visible to System Admins.</p>
+              <div class="admin-group-filters" aria-label="Search and filter groups">
+                <div class="form-group">
+                  <label for="admin-group-search">Search groups</label>
+                  <input type="search" id="admin-group-search" placeholder="Search group names">
+                </div>
+                <div class="form-group">
+                  <label for="admin-group-sort">Sort by</label>
+                  <select id="admin-group-sort">
+                    <option value="newest" selected>Newest team</option>
+                    <option value="oldest">Oldest team</option>
+                    <option value="name-asc">Group name (A-Z)</option>
+                    <option value="name-desc">Group name (Z-A)</option>
+                    <option value="country">Country</option>
+                    <option value="timezone">Timezone</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="admin-group-country-filter">Country</label>
+                  <input type="search" id="admin-group-country-filter" placeholder="Filter by country">
+                </div>
+                <div class="form-group">
+                  <label for="admin-group-timezone-filter">Timezone</label>
+                  <input type="search" id="admin-group-timezone-filter" placeholder="Filter by timezone">
+                </div>
+                <div class="form-group">
+                  <label for="admin-group-needgod-filter">NeedGod.net</label>
+                  <select id="admin-group-needgod-filter">
+                    <option value="all" selected>All groups</option>
+                    <option value="yes">NeedGod.net teams</option>
+                    <option value="no">Non-NeedGod.net teams</option>
+                  </select>
+                </div>
+              </div>
+              <p id="admin-login-status-warning" class="login-status-warning" hidden></p>
+              <p id="admin-category-status-warning" class="login-status-warning" hidden></p>
+              <p id="admin-group-status" class="subtitle" role="status">Open this list to load groups.</p>
+              <ul id="director-list" class="log-list"></ul>
+              <button type="button" id="admin-load-more-groups" class="btn primary" hidden>Load 10 more groups</button>
+            </div>
+          </details>
         </div>
 
       </main>
