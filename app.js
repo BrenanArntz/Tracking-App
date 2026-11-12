@@ -881,6 +881,48 @@ const tabContents = document.querySelectorAll('.tab-content');
 const STAY_SIGNED_IN_KEY = 'evangelism_stay_signed_in';
 
 // --- AUTHENTICATION & LOGIN ---
+document.getElementById('forgot-password-button').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  const emailInput = document.getElementById('email');
+  const status = document.getElementById('forgot-password-status');
+  const email = emailInput.value.trim();
+
+  status.textContent = '';
+  status.classList.remove('error');
+
+  if (!email) {
+    status.textContent = 'Enter your email address above first.';
+    emailInput.focus();
+    return;
+  }
+  if (!emailInput.checkValidity()) {
+    status.textContent = 'Enter a valid email address.';
+    status.classList.add('error');
+    emailInput.focus();
+    return;
+  }
+  if (!window.sendPasswordSetupEmail) {
+    status.textContent = 'Password reset is temporarily unavailable.';
+    status.classList.add('error');
+    return;
+  }
+
+  button.disabled = true;
+  button.textContent = 'Sending...';
+  try {
+    const result = await window.sendPasswordSetupEmail(email);
+    if (!result.ok) throw new Error(result.message);
+    status.textContent = 'If an account exists for that email, a password reset link has been sent.';
+  } catch (error) {
+    console.warn('Password reset email failed:', error);
+    status.textContent = `Unable to send a password reset email: ${error.message}`;
+    status.classList.add('error');
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Forgot password?';
+  }
+});
+
 loginForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   const email = document.getElementById('email').value.trim();
@@ -3021,6 +3063,33 @@ async function renderTeam(logs = null) {
         </div>
       ` : ''}
     `;
+    if (currentUser.role === 'super_admin') {
+      const actions = li.querySelector('.log-actions');
+      const resetPasswordButton = document.createElement('button');
+      resetPasswordButton.type = 'button';
+      resetPasswordButton.className = 'btn-action edit';
+      resetPasswordButton.textContent = 'Send Password Reset';
+      resetPasswordButton.addEventListener('click', async () => {
+        if (!currentUser || currentUser.role !== 'super_admin') return;
+        if (!window.sendPasswordSetupEmail) {
+          alert('Password setup email is not available.');
+          return;
+        }
+
+        resetPasswordButton.disabled = true;
+        try {
+          const emailResult = await window.sendPasswordSetupEmail(m.email);
+          if (!emailResult.ok) throw new Error(emailResult.message);
+          alert(`A password reset email was sent to ${m.email}.`);
+        } catch (error) {
+          console.warn('Password reset email failed:', error);
+          alert(`Unable to send a password reset email: ${error.message}`);
+        } finally {
+          resetPasswordButton.disabled = false;
+        }
+      });
+      actions.appendChild(resetPasswordButton);
+    }
     teamList.appendChild(li);
   });
 }

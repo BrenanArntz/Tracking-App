@@ -15,7 +15,7 @@
   <meta name="apple-mobile-web-app-title" content="Evangelism Tracker">
   <link rel="apple-touch-icon" href="icons/trackerlogo.png">
   
-  <link rel="stylesheet" href="style.css?v=14">
+  <link rel="stylesheet" href="style.css?v=16">
 </head>
 <body>
 
@@ -54,6 +54,8 @@
           </label>
 
           <button type="submit" class="btn primary">Sign In</button>
+          <button type="button" class="btn-text" id="forgot-password-button">Forgot password?</button>
+          <p id="forgot-password-status" class="forgot-password-status" role="status" aria-live="polite"></p>
         </form>
       </div>
     </section>
@@ -804,7 +806,7 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="supabase.js"></script>
-  <script src="app.js?v=24"></script>
+  <script src="app.js?v=25"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

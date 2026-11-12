@@ -1517,3 +1517,69 @@ textarea {
 .btn-load-more:active {
   transform: scale(0.98);
 }
+.signup-container {
+  width: 100%;
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 2rem 1rem;
+}
+
+.signup-card {
+  width: 100%;
+}
+
+.signup-card h1 {
+  margin-bottom: 0.5rem;
+}
+
+.signup-status {
+  min-height: 1.5em;
+  margin: 1rem 0;
+  color: var(--text);
+}
+
+.signup-status:empty {
+  display: none;
+}
+
+.signup-status.error {
+  color: var(--danger);
+}
+
+.signup-login-link {
+  margin-top: 1rem;
+  text-align: center;
+}
+
+.signup-login-link a {
+  color: var(--primary);
+}
+
+.signup-honeypot {
+  position: absolute;
+  left: -10000px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
+#forgot-password-button {
+  display: block;
+  margin: 8px auto 0;
+  color: var(--primary);
+}
+
+.forgot-password-status {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+  text-align: center;
+}
+
+.forgot-password-status:empty {
+  display: none;
+}
+
+.forgot-password-status.error {
+  color: var(--danger);
+}

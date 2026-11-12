@@ -22,4 +22,12 @@ To enable removal of a user's Supabase Auth account along with their profile, de
 supabase functions deploy delete-user
 ```
 
+Public director sign-up is available at `/signup.html`. Deploy its Edge Function to enable sign-up:
+
+```bash
+supabase functions deploy public-director-signup
+```
+
+The function uses the Supabase service role key available in the Edge Function environment to create the director and group, and sends the existing password-setup email flow. Configure the app URL in Supabase Auth's allowed redirect URLs so `https://brenanarntz.github.io/Tracking-App/` is allowed.
+
 The app uses localStorage as a fallback when Supabase is unavailable.
