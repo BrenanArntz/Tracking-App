@@ -1978,6 +1978,17 @@ window.deleteLog = async function(logId) {
 };
 
 // --- CALENDAR MANAGEMENT ---
+function getMapsUrl(location) {
+  const query = encodeURIComponent(location.trim());
+  const userAgent = navigator.userAgent || '';
+  const isApplePlatform = /iPhone|iPad|iPod|Macintosh/i.test(userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+  return isApplePlatform
+    ? `https://maps.apple.com/?q=${query}`
+    : `https://www.google.com/maps/search/?api=1&query=${query}`;
+}
+
 document.getElementById('event-form').addEventListener('submit', async (e) => {
   e.preventDefault();
 
@@ -1998,7 +2009,7 @@ document.getElementById('event-form').addEventListener('submit', async (e) => {
     datetime: localDateTimeToUTC(rawDatetime, eventTimezone),
     timezone: eventTimezone,
     status: document.getElementById('event-status').value,
-    location: document.getElementById('event-title').value,
+    location: document.getElementById('event-location').value.trim(),
     description: document.getElementById('event-description').value,
     rsvps: {}
   };
@@ -2091,6 +2102,10 @@ async function renderCalendar() {
     });
 
     const currentRsvp = (evt.rsvps && evt.rsvps[currentUser.id]) || '';
+    const eventLocation = typeof evt.location === 'string' ? evt.location.trim() : '';
+    const mapsLink = eventLocation
+      ? `<a class="event-navigation-link" href="${escapeHtml(getMapsUrl(eventLocation))}" aria-label="Open ${escapeHtml(eventLocation)} in Maps"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M8 5h11v11"/></svg></a>`
+      : '';
 
     // Calculate attendee lists
     const goingNames = [];
@@ -2116,7 +2131,8 @@ async function renderCalendar() {
       </div>
       <div class="event-meta">
         <span>📅 ${escapeHtml(formattedDate)}</span>
-        <span>📍 ${escapeHtml(evt.location)}</span>
+        <span>📍 ${escapeHtml(eventLocation || 'Location not provided')}</span>
+        ${mapsLink}
       </div>
       <p class="event-desc">${escapeHtml(evt.description || 'No description provided.')}</p>
       
@@ -2192,6 +2208,7 @@ window.openEditEventModal = function(eventId) {
     ? utcToTimezoneDateTimeInput(evt.datetime, evt.timezone)
     : toLocalDateTimeInput(evt.datetime);
   document.getElementById('edit-event-status').value = evt.status;
+  document.getElementById('edit-event-location').value = evt.location || '';
   document.getElementById('edit-event-description').value = evt.description;
 
   document.getElementById('edit-event-modal').classList.add('active');
@@ -2214,7 +2231,7 @@ document.getElementById('edit-event-form').addEventListener('submit', async (e) 
     events[index].datetime = localDateTimeToUTC(editedDatetime, eventTimezone);
     events[index].timezone = eventTimezone;
     events[index].status = document.getElementById('edit-event-status').value;
-    events[index].location = events[index].title;
+    events[index].location = document.getElementById('edit-event-location').value.trim();
     events[index].description = document.getElementById('edit-event-description').value;
 
     const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;

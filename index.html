@@ -252,8 +252,12 @@
             <h3>Schedule Evangelism Outing</h3>
             <form id="event-form">
               <div class="form-group">
-                <label for="event-title">Event Name/Location</label>
+                <label for="event-title">Event Name</label>
                 <input type="text" id="event-title" placeholder="e.g., Downtown Park Outreach" required>
+              </div>
+              <div class="form-group">
+                <label for="event-location">Address or coordinates</label>
+                <input type="text" id="event-location" placeholder="e.g., 123 Main St or 37.7749, -122.4194">
               </div>
               <div class="form-group-row">
                 <div class="form-group flex-1">
@@ -672,8 +676,12 @@
         <form id="edit-event-form">
           <input type="hidden" id="edit-event-id">
           <div class="form-group">
-            <label for="edit-event-title">Event Name/Location</label>
+            <label for="edit-event-title">Event Name</label>
             <input type="text" id="edit-event-title" required>
+          </div>
+          <div class="form-group">
+            <label for="edit-event-location">Address or coordinates</label>
+            <input type="text" id="edit-event-location" placeholder="e.g., 123 Main St or 37.7749, -122.4194">
           </div>
           <div class="form-group-row">
             <div class="form-group flex-1">
