@@ -2104,7 +2104,7 @@ async function renderCalendar() {
     const currentRsvp = (evt.rsvps && evt.rsvps[currentUser.id]) || '';
     const eventLocation = typeof evt.location === 'string' ? evt.location.trim() : '';
     const mapsLink = eventLocation
-      ? `<a class="event-navigation-link" href="${escapeHtml(getMapsUrl(eventLocation))}" aria-label="Open ${escapeHtml(eventLocation)} in Maps"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M8 5h11v11"/></svg></a>`
+      ? `<a class="event-navigation-link" href="${escapeHtml(getMapsUrl(eventLocation))}" aria-label="Navigate to ${escapeHtml(eventLocation)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M8 5h11v11"/></svg><span>Navigate</span></a>`
       : '';
 
     // Calculate attendee lists
@@ -2131,8 +2131,10 @@ async function renderCalendar() {
       </div>
       <div class="event-meta">
         <span>📅 ${escapeHtml(formattedDate)}</span>
-        <span>📍 ${escapeHtml(eventLocation || 'Location not provided')}</span>
-        ${mapsLink}
+        <div class="event-location-row">
+          <span class="event-location-text">📍 ${escapeHtml(eventLocation || 'Location not provided')}</span>
+          ${mapsLink}
+        </div>
       </div>
       <p class="event-desc">${escapeHtml(evt.description || 'No description provided.')}</p>
       

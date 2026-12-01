@@ -1311,15 +1311,33 @@ textarea {
   margin-bottom: 10px;
 }
 
+.event-location-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.event-location-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .event-navigation-link {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 10px;
   border: 1px solid var(--border);
   border-radius: 10px;
   color: var(--primary);
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
 }
 
 .event-navigation-link svg {
