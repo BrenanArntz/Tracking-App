@@ -116,10 +116,36 @@ function getReleaseNotesSeenKey(version) {
   return `${releaseNotesSeenKeyPrefix}:${currentUser.id}:${version}`;
 }
 
+function parseReleaseDate(value) {
+  const match = String(value || '').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (!match) return null;
+
+  const month = Number(match[1]);
+  const day = Number(match[2]);
+  const year = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+    return null;
+  }
+  return date;
+}
+
 function showReleaseNotesIfNeeded() {
   const release = window.TRACKING_APP_CHANGELOG;
   if (!currentUser || !release || !release.version
     || !Array.isArray(release.changes) || release.changes.length === 0) return;
+
+  const releaseDate = parseReleaseDate(release.releaseDate);
+  const userCreatedAt = new Date(currentUser.createdAt || '');
+  if (!releaseDate || Number.isNaN(userCreatedAt.getTime())) return;
+  const userCreatedDate = Date.UTC(
+    userCreatedAt.getUTCFullYear(),
+    userCreatedAt.getUTCMonth(),
+    userCreatedAt.getUTCDate()
+  );
+  if (userCreatedDate >= releaseDate.getTime()) return;
 
   const changes = release.changes
     .filter(change => typeof change === 'string')
@@ -1235,13 +1261,13 @@ loginForm.addEventListener('submit', async (e) => {
     // Look up the user in the users table
     let { data: users, error } = await supabase
       .from('users')
-      .select('id, full_name, email, role, group_id, groups!group_id(name)')
+      .select('id, full_name, email, role, group_id, created_at, groups!group_id(name)')
       .eq('auth_user_id', authUser.id);
 
     if ((!users || users.length === 0) && authUser.email) {
       const { data: usersByEmail } = await supabase
         .from('users')
-        .select('id, full_name, email, role, group_id, groups!group_id(name)')
+        .select('id, full_name, email, role, group_id, created_at, groups!group_id(name)')
         .eq('email', authUser.email);
 
       if (usersByEmail && usersByEmail.length) {
@@ -1267,6 +1293,7 @@ loginForm.addEventListener('submit', async (e) => {
       name: userRecord.full_name,
       email: userRecord.email,
       role: userRecord.role,
+      createdAt: userRecord.created_at,
       groupId: userRecord.group_id,
       groupName: userRecord.groups ? userRecord.groups.name : null
     };
@@ -1322,13 +1349,13 @@ async function restoreSavedSession() {
 
     let { data: users, error } = await supabase
       .from('users')
-      .select('id, full_name, email, role, group_id, groups!group_id(name)')
+      .select('id, full_name, email, role, group_id, created_at, groups!group_id(name)')
       .eq('auth_user_id', authUser.id);
 
     if ((!users || users.length === 0) && authUser.email) {
       const { data: usersByEmail } = await supabase
         .from('users')
-        .select('id, full_name, email, role, group_id, groups!group_id(name)')
+        .select('id, full_name, email, role, group_id, created_at, groups!group_id(name)')
         .eq('email', authUser.email);
 
       if (usersByEmail && usersByEmail.length) {
@@ -1348,6 +1375,7 @@ async function restoreSavedSession() {
       name: userRecord.full_name,
       email: userRecord.email,
       role: userRecord.role,
+      createdAt: userRecord.created_at,
       groupId: userRecord.group_id,
       groupName: userRecord.groups ? userRecord.groups.name : null
     };

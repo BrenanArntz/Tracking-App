@@ -39,9 +39,10 @@ Edit `release-notes.js` when preparing a release that should show an announcemen
 ```js
 window.TRACKING_APP_CHANGELOG = {
   version: '2026-12-05-1',
+  releaseDate: '12/5/2025',
   title: "What's new",
   changes: ['Added chat reactions.', 'Improved the team log.']
 };
 ```
 
-The dialog requires both a version and at least one nonblank change; a version by itself never triggers it. For updates that should not show a changelog, leave `version` empty and `changes` empty. Clear the previous entries when preparing a non-announced update so new accounts do not see old notes.
+The dialog requires a version, a valid `releaseDate` in `M/D/YYYY` format, and at least one nonblank change; a version by itself never triggers it. Accounts whose profile was created on or after the release date (UTC calendar date) will not see the announcement. Leave `releaseDate` empty until the release date is known; an empty or invalid date disables the announcement. For updates that should not show a changelog, leave `version` empty and `changes` empty. Clear the previous entries when preparing a non-announced update so new accounts do not see old notes.
