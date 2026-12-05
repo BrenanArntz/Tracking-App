@@ -41,6 +41,14 @@ CREATE TABLE IF NOT EXISTS chat_logs (
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS chat_reactions (
+  chat_id TEXT NOT NULL REFERENCES chat_logs(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  emoji TEXT NOT NULL CHECK (emoji IN ('Heart', 'Fire', 'Prayer', 'Wow')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (chat_id, user_id, emoji)
+);
+
 CREATE TABLE IF NOT EXISTS team_photos (
   id TEXT PRIMARY KEY,
   group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
@@ -110,6 +118,7 @@ ALTER TABLE groups ENABLE ROW LEVEL SECURITY;
 ALTER TABLE admin_group_categories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE chat_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE chat_reactions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE event_rsvps ENABLE ROW LEVEL SECURITY;
 ALTER TABLE resources ENABLE ROW LEVEL SECURITY;
@@ -171,6 +180,79 @@ AS $$
       OR (public.current_profile_group_id() = target_group_id
           AND public.current_profile_role() IN ('director', 'admin'))
 $$;
+
+CREATE OR REPLACE FUNCTION public.can_react_to_chat(p_chat_id TEXT)
+RETURNS BOOLEAN
+LANGUAGE SQL
+SECURITY DEFINER
+SET search_path = ''
+STABLE
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.chat_logs AS chat
+    WHERE auth.uid() IS NOT NULL
+      AND chat.id = p_chat_id
+      AND (
+        public.is_super_admin()
+        OR chat.group_id = public.current_profile_group_id()
+        OR (
+          chat.created_at >= NOW() - INTERVAL '24 hours'
+          AND chat.created_at <= NOW()
+        )
+      )
+  )
+$$;
+
+REVOKE ALL ON FUNCTION public.can_react_to_chat(TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.can_react_to_chat(TEXT) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.chat_reaction_users(
+  p_chat_id TEXT,
+  p_emoji TEXT
+)
+RETURNS TABLE(full_name TEXT)
+LANGUAGE SQL
+SECURITY DEFINER
+SET search_path = ''
+STABLE
+AS $$
+  SELECT reactor.full_name
+  FROM public.chat_reactions AS reaction
+  JOIN public.users AS reactor ON reactor.id = reaction.user_id
+  WHERE auth.uid() IS NOT NULL
+    AND public.can_react_to_chat(p_chat_id)
+    AND reaction.chat_id = p_chat_id
+    AND reaction.emoji = p_emoji
+  ORDER BY reactor.full_name
+$$;
+
+REVOKE ALL ON FUNCTION public.chat_reaction_users(TEXT, TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.chat_reaction_users(TEXT, TEXT) TO authenticated;
+
+DROP POLICY IF EXISTS chat_reactions_select_for_visible_chats ON chat_reactions;
+CREATE POLICY chat_reactions_select_for_visible_chats ON chat_reactions
+  FOR SELECT TO authenticated
+  USING (public.can_react_to_chat(chat_id));
+
+DROP POLICY IF EXISTS chat_reactions_insert_for_visible_chats ON chat_reactions;
+CREATE POLICY chat_reactions_insert_for_visible_chats ON chat_reactions
+  FOR INSERT TO authenticated
+  WITH CHECK (
+    user_id = public.current_profile_id()
+    AND public.can_react_to_chat(chat_id)
+  );
+
+DROP POLICY IF EXISTS chat_reactions_delete_own_for_visible_chats ON chat_reactions;
+CREATE POLICY chat_reactions_delete_own_for_visible_chats ON chat_reactions
+  FOR DELETE TO authenticated
+  USING (
+    user_id = public.current_profile_id()
+    AND public.can_react_to_chat(chat_id)
+  );
+
+REVOKE ALL ON public.chat_reactions FROM PUBLIC, anon;
+GRANT SELECT, INSERT, DELETE ON public.chat_reactions TO authenticated;
 
 DROP POLICY IF EXISTS team_photos_select_for_group ON team_photos;
 CREATE POLICY team_photos_select_for_group ON team_photos

@@ -93,9 +93,16 @@ function utcToTimezoneDateTimeInput(value, timezone) {
 // --- STATE MANAGEMENT ---
 let currentUser = null;
 let activeGroupName = null;
+const releaseNotesSeenKeyPrefix = 'tracking_app_release_notes_seen';
 let selectedStatsRange = 'all';
 let witnessTeamFilter = 'all-teams';
 let chatDateDefault = '';
+const chatReactionOptions = [
+  { emoji: '❤️', name: 'Heart' },
+  { emoji: '🔥', name: 'Fire' },
+  { emoji: '🙏', name: 'Prayer' },
+  { emoji: '😮', name: 'Wow' }
+];
 const logViewState = {
   search: '',
   progress: 'all',
@@ -104,6 +111,54 @@ const logViewState = {
   limit: 20
 };
 let logRenderVersion = 0;
+
+function getReleaseNotesSeenKey(version) {
+  return `${releaseNotesSeenKeyPrefix}:${currentUser.id}:${version}`;
+}
+
+function showReleaseNotesIfNeeded() {
+  const release = window.TRACKING_APP_CHANGELOG;
+  if (!currentUser || !release || !release.version
+    || !Array.isArray(release.changes) || release.changes.length === 0) return;
+
+  const changes = release.changes
+    .filter(change => typeof change === 'string')
+    .map(change => change.trim())
+    .filter(Boolean);
+  if (!changes.length || localStorage.getItem(getReleaseNotesSeenKey(release.version)) === 'true') return;
+
+  document.getElementById('release-notes-title').textContent = release.title || "What's new";
+  document.getElementById('release-notes-version').textContent = `Version ${release.version}`;
+  const list = document.getElementById('release-notes-list');
+  list.textContent = '';
+  changes.forEach(change => {
+    const item = document.createElement('li');
+    item.textContent = change;
+    list.appendChild(item);
+  });
+
+  const modal = document.getElementById('release-notes-modal');
+  modal.classList.add('active');
+  modal.setAttribute('aria-hidden', 'false');
+  document.getElementById('release-notes-dismiss').focus();
+}
+
+function dismissReleaseNotes() {
+  const release = window.TRACKING_APP_CHANGELOG;
+  if (currentUser && release && release.version) {
+    localStorage.setItem(getReleaseNotesSeenKey(release.version), 'true');
+  }
+  const modal = document.getElementById('release-notes-modal');
+  modal.classList.remove('active');
+  modal.setAttribute('aria-hidden', 'true');
+}
+
+document.getElementById('release-notes-dismiss').addEventListener('click', dismissReleaseNotes);
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && document.getElementById('release-notes-modal').classList.contains('active')) {
+    dismissReleaseNotes();
+  }
+});
 
 const installAppButton = document.getElementById('install-app-button');
 const installAppInstructions = document.getElementById('install-app-instructions');
@@ -737,6 +792,232 @@ function getChatAuthorName(log) {
   return author ? author.name : '';
 }
 
+async function loadChatReactions(chatIds) {
+  const uniqueChatIds = [...new Set(chatIds.map(String))];
+  if (!uniqueChatIds.length) return [];
+
+  const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
+  if (!supabase) {
+    return getStoredArray('evangelism_chat_reactions')
+      .filter(reaction => uniqueChatIds.includes(String(reaction.chatId)));
+  }
+
+  const { data, error } = await supabase
+    .from('chat_reactions')
+    .select('chat_id, user_id, emoji')
+    .in('chat_id', uniqueChatIds);
+  if (error) throw new Error(error.message);
+
+  return (data || []).map(reaction => ({
+    chatId: String(reaction.chat_id),
+    userId: String(reaction.user_id),
+    emoji: reaction.emoji
+  }));
+}
+
+async function loadChatReactionUsers(chatId, reactionName) {
+  const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
+  if (!supabase) {
+    const reactions = getStoredArray('evangelism_chat_reactions')
+      .filter(reaction => (
+        String(reaction.chatId) === String(chatId) && reaction.emoji === reactionName
+      ));
+    const team = getStoredArray('evangelism_team');
+    return reactions.map(reaction => {
+      if (String(reaction.userId) === String(currentUser.id)) return currentUser.name;
+      const member = team.find(user => String(user.id) === String(reaction.userId));
+      return member ? member.name : 'Team member';
+    });
+  }
+
+  const { data, error } = await supabase.rpc('chat_reaction_users', {
+    p_chat_id: String(chatId),
+    p_emoji: reactionName
+  });
+  if (error) throw new Error(error.message);
+  return (data || []).map(reaction => reaction.full_name);
+}
+
+function renderChatReactionControls(log, reactions, unavailable = false) {
+  const chatId = String(log.id);
+  if (unavailable) {
+    return `<div class="chat-reactions chat-reactions-unavailable" data-chat-id="${escapeHtml(chatId)}" role="status">Reactions unavailable. Please try again later.</div>`;
+  }
+
+  const activeReactions = chatReactionOptions.map(option => {
+    const matching = reactions.filter(reaction => (
+      String(reaction.chatId) === chatId && reaction.emoji === option.name
+    ));
+    return {
+      ...option,
+      count: matching.length,
+      selected: matching.some(reaction => String(reaction.userId) === String(currentUser.id))
+    };
+  });
+
+  return `
+    <div class="chat-reactions" data-chat-id="${escapeHtml(chatId)}">
+      <div class="chat-reaction-picker-wrap">
+        <button type="button" class="chat-react-toggle" aria-haspopup="true" aria-expanded="false">
+          <span aria-hidden="true">+</span> React
+        </button>
+        <div class="chat-reaction-picker" role="group" aria-label="Choose a reaction" hidden>
+          ${activeReactions.map(option => `
+            <button type="button" class="chat-reaction-btn ${option.selected ? 'active' : ''}"
+              data-chat-id="${escapeHtml(chatId)}" data-reaction="${option.name}"
+              aria-label="${option.name}" aria-pressed="${option.selected}" title="${option.name}">
+              <span aria-hidden="true">${option.emoji}</span>
+            </button>
+          `).join('')}
+        </div>
+      </div>
+      ${activeReactions.some(option => option.count > 0) ? `
+        <div class="chat-reaction-summary" role="group" aria-label="Current reactions">
+          ${activeReactions.filter(option => option.count > 0).map(option => `
+            <span class="chat-reaction-summary-item">
+              <button type="button" class="chat-reaction-btn chat-reaction-summary-btn ${option.selected ? 'active' : ''}"
+                data-chat-id="${escapeHtml(chatId)}" data-reaction="${option.name}"
+                aria-label="${option.name}: ${option.count} reactions. Click to react; press and hold to see who reacted."
+                aria-pressed="${option.selected}" title="Click to react; press and hold to see who reacted">
+                <span aria-hidden="true">${option.emoji}</span><span class="chat-reaction-count">${option.count}</span>
+              </button>
+              <span class="chat-reaction-voters" role="status" hidden></span>
+            </span>
+          `).join('')}
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
+const reactionVoterHideTimers = new WeakMap();
+
+function displayChatReactionUsers(voterList, text) {
+  const previousTimer = reactionVoterHideTimers.get(voterList);
+  if (previousTimer) window.clearTimeout(previousTimer);
+
+  voterList.textContent = text;
+  voterList.hidden = false;
+  reactionVoterHideTimers.set(voterList, window.setTimeout(() => {
+    voterList.hidden = true;
+    reactionVoterHideTimers.delete(voterList);
+  }, 5000));
+}
+
+async function showChatReactionUsers(button) {
+  const reactionName = button.dataset.reaction;
+  const voterList = button.parentElement.querySelector('.chat-reaction-voters');
+  if (!voterList) return;
+
+  voterList.textContent = 'Loading...';
+  voterList.hidden = false;
+  try {
+    const names = await loadChatReactionUsers(button.dataset.chatId, reactionName);
+    displayChatReactionUsers(voterList, names.length ? names.join(', ') : 'No reactions yet.');
+  } catch (error) {
+    console.warn('Unable to load chat reaction names:', error);
+    displayChatReactionUsers(voterList, 'Unable to load who reacted.');
+  }
+}
+
+let reactionHoldTimer = null;
+let reactionHoldButton = null;
+
+function cancelReactionHold() {
+  if (reactionHoldTimer !== null) {
+    window.clearTimeout(reactionHoldTimer);
+    reactionHoldTimer = null;
+  }
+  reactionHoldButton = null;
+}
+
+document.addEventListener('pointerdown', event => {
+  const button = event.target.closest('.chat-reaction-summary-btn');
+  if (!button || (event.pointerType === 'mouse' && event.button !== 0)) return;
+  cancelReactionHold();
+  reactionHoldButton = button;
+  button.dataset.holdTriggered = 'false';
+  reactionHoldTimer = window.setTimeout(() => {
+    button.dataset.holdTriggered = 'true';
+    showChatReactionUsers(button);
+    reactionHoldTimer = null;
+    reactionHoldButton = null;
+  }, 650);
+});
+
+document.addEventListener('pointerup', cancelReactionHold);
+document.addEventListener('pointercancel', cancelReactionHold);
+document.addEventListener('pointerout', event => {
+  if (reactionHoldButton && !reactionHoldButton.contains(event.relatedTarget)) {
+    cancelReactionHold();
+  }
+});
+
+document.addEventListener('contextmenu', event => {
+  const button = event.target.closest('.chat-reaction-summary-btn');
+  if (!button) return;
+  event.preventDefault();
+  showChatReactionUsers(button);
+});
+
+async function refreshChatReactionControls(chatId) {
+  const reactions = await loadChatReactions([chatId]);
+  document.querySelectorAll('.chat-reactions[data-chat-id]').forEach(container => {
+    if (container.dataset.chatId !== String(chatId)) return;
+    container.outerHTML = renderChatReactionControls({ id: chatId }, reactions);
+  });
+}
+
+async function toggleChatReaction(chatId, reactionName, button) {
+  if (!currentUser || !chatReactionOptions.some(option => option.name === reactionName)) return;
+
+  const container = button.closest('.chat-reactions');
+  if (!container) return;
+  container.querySelectorAll('button').forEach(reactionButton => {
+    reactionButton.disabled = true;
+  });
+
+  try {
+    const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
+    if (supabase) {
+      const alreadySelected = button.getAttribute('aria-pressed') === 'true';
+      const query = supabase.from('chat_reactions');
+      const result = alreadySelected
+        ? await query.delete()
+          .eq('chat_id', String(chatId))
+          .eq('user_id', String(currentUser.id))
+          .eq('emoji', reactionName)
+        : await query.insert([{
+          chat_id: String(chatId),
+          user_id: String(currentUser.id),
+          emoji: reactionName
+        }]);
+      if (result.error) throw new Error(result.error.message);
+    } else {
+      const reactions = getStoredArray('evangelism_chat_reactions');
+      const existingIndex = reactions.findIndex(reaction => (
+        String(reaction.chatId) === String(chatId)
+        && String(reaction.userId) === String(currentUser.id)
+        && reaction.emoji === reactionName
+      ));
+      if (existingIndex >= 0) {
+        reactions.splice(existingIndex, 1);
+      } else {
+        reactions.push({ chatId: String(chatId), userId: String(currentUser.id), emoji: reactionName });
+      }
+      localStorage.setItem('evangelism_chat_reactions', JSON.stringify(reactions));
+    }
+
+    await refreshChatReactionControls(chatId);
+  } catch (error) {
+    console.warn('Unable to save chat reaction:', error);
+    alert(`Could not save or refresh your reaction: ${error.message}`);
+    container.querySelectorAll('button').forEach(reactionButton => {
+      reactionButton.disabled = false;
+    });
+  }
+}
+
 function getTypedEvangelistNames(value) {
   return String(value || '')
     .split(',')
@@ -1157,6 +1438,7 @@ async function showDashboard() {
   await renderTeam();
   await renderWitnessesToday();
   if (isSuper) await renderSuperAdminPanel();
+  showReleaseNotesIfNeeded();
 }
 
 // --- TAB SWITCHING ---
@@ -1644,6 +1926,15 @@ async function renderLogs(useCachedLogs = false) {
   }
 
   const visibleLogs = filteredLogs.slice(0, logViewState.limit || 20);
+  let reactions = [];
+  let reactionsUnavailable = false;
+  try {
+    reactions = await loadChatReactions(visibleLogs.map(log => log.id));
+  } catch (error) {
+    console.warn('Unable to load chat reactions:', error);
+    reactionsUnavailable = true;
+  }
+  if (renderVersion !== logRenderVersion || !teamLogDisclosure.open) return;
 
   visibleLogs.forEach(log => {
     const isAuthorized = ['super_admin', 'director', 'admin'].includes(currentUser.role) || log.authorId === currentUser.id;
@@ -1678,6 +1969,7 @@ async function renderLogs(useCachedLogs = false) {
       ${progressHtml}
       ${photoHtml}
       <p class="log-item-notes">${escapeHtml(log.notes || 'No notes added.')}</p>
+      ${renderChatReactionControls(log, reactions, reactionsUnavailable)}
 
       ${isAuthorized ? `
         <div class="log-actions">
@@ -1694,6 +1986,7 @@ async function renderLogs(useCachedLogs = false) {
       openChatDetails(log.id);
     });
     li.addEventListener('keydown', (event) => {
+      if (event.target.closest('button, a, input, select, textarea')) return;
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
         openChatDetails(log.id);
@@ -1714,6 +2007,48 @@ async function renderLogs(useCachedLogs = false) {
     });
   }
 }
+
+document.addEventListener('click', event => {
+  if (!event.target.closest('.chat-reaction-picker-wrap')) {
+    document.querySelectorAll('.chat-reaction-picker:not([hidden])').forEach(picker => {
+      picker.hidden = true;
+      const toggle = picker.parentElement.querySelector('.chat-react-toggle');
+      if (toggle) toggle.setAttribute('aria-expanded', 'false');
+    });
+  }
+
+  const pickerToggle = event.target.closest('.chat-react-toggle');
+  if (pickerToggle) {
+    const picker = pickerToggle.parentElement.querySelector('.chat-reaction-picker');
+    picker.hidden = !picker.hidden;
+    pickerToggle.setAttribute('aria-expanded', String(!picker.hidden));
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
+
+  const button = event.target.closest('.chat-reaction-btn');
+  if (!button) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (button.dataset.holdTriggered === 'true') {
+    delete button.dataset.holdTriggered;
+    return;
+  }
+  toggleChatReaction(button.dataset.chatId, button.dataset.reaction, button);
+});
+
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return;
+  document.querySelectorAll('.chat-reaction-picker:not([hidden])').forEach(picker => {
+    picker.hidden = true;
+    const toggle = picker.parentElement.querySelector('.chat-react-toggle');
+    if (toggle) {
+      toggle.setAttribute('aria-expanded', 'false');
+      toggle.focus();
+    }
+  });
+});
 
 window.openChatDetails = function(logId, logDetails = null) {
   const logs = getStoredArray('evangelism_logs');
@@ -3580,6 +3915,14 @@ async function renderWitnessesToday() {
         chatList.innerHTML = '<li class="empty-state">Loading chats...</li>';
         try {
           const chats = await loadWitnessChats(witness.chatIds);
+          let reactions = [];
+          let reactionsUnavailable = false;
+          try {
+            reactions = await loadChatReactions(chats.map(chat => chat.id));
+          } catch (error) {
+            console.warn('Unable to load recent chat reactions:', error);
+            reactionsUnavailable = true;
+          }
           chatList.innerHTML = '';
           if (!chats.length) {
             chatList.innerHTML = '<li class="empty-state">No chats found for this witnessing group in the last 24 hours.</li>';
@@ -3607,12 +3950,17 @@ async function renderWitnessesToday() {
                 </div>
                 ${photoHtml}
                 <p class="log-item-notes">${escapeHtml(chat.notes || 'No notes added.')}</p>
+                ${renderChatReactionControls(chat, reactions, reactionsUnavailable)}
               `;
               chatItem.setAttribute('role', 'button');
               chatItem.tabIndex = 0;
               chatItem.setAttribute('aria-label', `View details for ${chat.name || 'conversation'}`);
-              chatItem.addEventListener('click', () => window.openChatDetails(chat.id, chat));
+              chatItem.addEventListener('click', event => {
+                if (event.target.closest('button, a, input, select, textarea')) return;
+                window.openChatDetails(chat.id, chat);
+              });
               chatItem.addEventListener('keydown', event => {
+                if (event.target.closest('button, a, input, select, textarea')) return;
                 if (event.key === 'Enter' || event.key === ' ') {
                   event.preventDefault();
                   window.openChatDetails(chat.id, chat);

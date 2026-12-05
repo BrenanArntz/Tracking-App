@@ -810,11 +810,26 @@
       </div>
     </div>
 
+    <div id="release-notes-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="release-notes-title" aria-hidden="true">
+      <div class="modal-content card release-notes-content">
+        <div class="modal-header">
+          <div>
+            <p class="eyebrow">App update</p>
+            <h3 id="release-notes-title"></h3>
+          </div>
+        </div>
+        <p id="release-notes-version" class="release-notes-version"></p>
+        <ul id="release-notes-list" class="release-notes-list"></ul>
+        <button id="release-notes-dismiss" type="button" class="btn primary">Continue</button>
+      </div>
+    </div>
+
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="supabase.js"></script>
-  <script src="app.js?v=26"></script>
+  <script src="release-notes.js"></script>
+  <script src="app.js?v=28"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
