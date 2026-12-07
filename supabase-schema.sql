@@ -15,8 +15,7 @@ CREATE TABLE IF NOT EXISTS admin_group_categories (
 );
 
 CREATE TABLE IF NOT EXISTS users (
-  id TEXT PRIMARY KEY,
-  auth_user_id TEXT,
+  auth_user_id TEXT PRIMARY KEY,
   full_name TEXT NOT NULL,
   email TEXT NOT NULL UNIQUE,
   role TEXT NOT NULL CHECK (role IN ('member', 'admin', 'director', 'super_admin')) DEFAULT 'member',
@@ -24,10 +23,48 @@ CREATE TABLE IF NOT EXISTS users (
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS auth_user_id TEXT;
+
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'users'
+      AND column_name = 'id'
+  ) THEN
+    UPDATE public.users AS profile
+    SET auth_user_id = account.id::TEXT
+    FROM auth.users AS account
+    WHERE (profile.auth_user_id IS NULL OR BTRIM(profile.auth_user_id) = '')
+      AND LOWER(account.email) = LOWER(profile.email);
+
+    IF EXISTS (
+      SELECT 1 FROM public.users
+      WHERE auth_user_id IS NULL OR BTRIM(auth_user_id) = ''
+    ) THEN
+      RAISE EXCEPTION 'Cannot migrate users.id: every profile must be linked to a Supabase Auth user. Link or remove unlinked profiles and rerun supabase-schema.sql.';
+    END IF;
+
+    IF EXISTS (
+      SELECT auth_user_id
+      FROM public.users
+      GROUP BY auth_user_id
+      HAVING COUNT(*) > 1
+    ) THEN
+      RAISE EXCEPTION 'Cannot migrate users.id: duplicate auth_user_id values exist in public.users.';
+    END IF;
+
+    EXECUTE 'CREATE UNIQUE INDEX IF NOT EXISTS users_auth_user_id_migration_key ON public.users(auth_user_id)';
+  END IF;
+END;
+$$;
+
 CREATE TABLE IF NOT EXISTS chat_logs (
   id TEXT PRIMARY KEY,
   group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
-  author_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  author_id TEXT REFERENCES users(auth_user_id) ON DELETE SET NULL,
   person_name TEXT NOT NULL,
   log_date DATE NOT NULL,
   evangelists TEXT[] NOT NULL DEFAULT '{}',
@@ -41,9 +78,41 @@ CREATE TABLE IF NOT EXISTS chat_logs (
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+UPDATE public.chat_logs AS chat
+SET evangelists = ARRAY(
+  SELECT COALESCE(
+    (
+      SELECT CASE
+        WHEN COUNT(*) FILTER (
+          WHERE users.group_id = chat.group_id
+            OR (chat.group_id = 'system' AND users.group_id IS NULL)
+        ) = 1
+        THEN MIN(users.auth_user_id) FILTER (
+          WHERE users.group_id = chat.group_id
+            OR (chat.group_id = 'system' AND users.group_id IS NULL)
+        )
+        WHEN COUNT(*) = 1 THEN MIN(users.auth_user_id)
+      END
+      FROM public.users AS users
+      WHERE users.auth_user_id IS NOT NULL
+        AND LOWER(BTRIM(users.full_name)) = LOWER(BTRIM(participant.value))
+    ),
+    participant.value
+  )
+  FROM UNNEST(chat.evangelists) WITH ORDINALITY AS participant(value, ordinal)
+  ORDER BY participant.ordinal
+)
+WHERE EXISTS (
+  SELECT 1
+  FROM UNNEST(chat.evangelists) AS participant(value)
+  JOIN public.users AS users
+    ON users.auth_user_id IS NOT NULL
+    AND LOWER(BTRIM(users.full_name)) = LOWER(BTRIM(participant.value))
+);
+
 CREATE TABLE IF NOT EXISTS chat_reactions (
   chat_id TEXT NOT NULL REFERENCES chat_logs(id) ON DELETE CASCADE,
-  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(auth_user_id) ON DELETE CASCADE,
   emoji TEXT NOT NULL CHECK (emoji IN ('Heart', 'Fire', 'Prayer', 'Wow')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (chat_id, user_id, emoji)
@@ -52,7 +121,7 @@ CREATE TABLE IF NOT EXISTS chat_reactions (
 CREATE TABLE IF NOT EXISTS team_photos (
   id TEXT PRIMARY KEY,
   group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
-  author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  author_id TEXT NOT NULL REFERENCES users(auth_user_id) ON DELETE CASCADE,
   author_name TEXT NOT NULL,
   photo_url TEXT NOT NULL,
   photo_date DATE NOT NULL DEFAULT CURRENT_DATE,
@@ -77,7 +146,7 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE TABLE IF NOT EXISTS event_rsvps (
   id TEXT PRIMARY KEY,
   event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
-  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(auth_user_id) ON DELETE CASCADE,
   response TEXT NOT NULL CHECK (response IN ('going', 'maybe', 'not_going')),
   created_at TIMESTAMPTZ DEFAULT NOW(),
   UNIQUE(event_id, user_id)
@@ -113,6 +182,105 @@ WHERE events.group_id = groups.id
 ALTER TABLE events ALTER COLUMN event_timezone SET DEFAULT 'UTC';
 ALTER TABLE events ALTER COLUMN event_timezone SET NOT NULL;
 
+DO $$
+DECLARE
+  user_constraint RECORD;
+  primary_key_name TEXT;
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'users'
+      AND column_name = 'id'
+  ) THEN
+    EXECUTE 'DROP POLICY IF EXISTS users_select_for_group ON public.users';
+    EXECUTE 'DROP POLICY IF EXISTS users_update_for_owner_or_leader ON public.users';
+
+    FOR user_constraint IN
+      SELECT constraint_row.conname, constraint_row.conrelid::REGCLASS AS table_name
+      FROM pg_constraint AS constraint_row
+      WHERE constraint_row.contype = 'f'
+        AND constraint_row.confrelid = 'public.users'::REGCLASS
+        AND constraint_row.conrelid IN (
+          'public.chat_logs'::REGCLASS,
+          'public.chat_reactions'::REGCLASS,
+          'public.team_photos'::REGCLASS,
+          'public.event_rsvps'::REGCLASS
+        )
+    LOOP
+      EXECUTE FORMAT(
+        'ALTER TABLE %s DROP CONSTRAINT %I',
+        user_constraint.table_name,
+        user_constraint.conname
+      );
+    END LOOP;
+
+    UPDATE public.chat_logs AS chat
+    SET author_id = profile.auth_user_id
+    FROM public.users AS profile
+    WHERE chat.author_id = profile.id;
+
+    UPDATE public.chat_reactions AS reaction
+    SET user_id = profile.auth_user_id
+    FROM public.users AS profile
+    WHERE reaction.user_id = profile.id;
+
+    UPDATE public.team_photos AS photo
+    SET author_id = profile.auth_user_id
+    FROM public.users AS profile
+    WHERE photo.author_id = profile.id;
+
+    UPDATE public.event_rsvps AS rsvp
+    SET user_id = profile.auth_user_id
+    FROM public.users AS profile
+    WHERE rsvp.user_id = profile.id;
+
+    SELECT conname INTO primary_key_name
+    FROM pg_constraint
+    WHERE conrelid = 'public.users'::REGCLASS
+      AND contype = 'p';
+
+    IF primary_key_name IS NOT NULL THEN
+      EXECUTE FORMAT('ALTER TABLE public.users DROP CONSTRAINT %I', primary_key_name);
+    END IF;
+
+    EXECUTE 'ALTER TABLE public.users DROP COLUMN id';
+    EXECUTE 'ALTER TABLE public.users ALTER COLUMN auth_user_id SET NOT NULL';
+    EXECUTE 'DROP INDEX IF EXISTS public.users_auth_user_id_migration_key';
+    EXECUTE 'ALTER TABLE public.users ADD CONSTRAINT users_pkey PRIMARY KEY (auth_user_id)';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'public.chat_logs'::REGCLASS AND conname = 'chat_logs_author_id_fkey'
+  ) THEN
+    EXECUTE 'ALTER TABLE public.chat_logs ADD CONSTRAINT chat_logs_author_id_fkey FOREIGN KEY (author_id) REFERENCES public.users(auth_user_id) ON DELETE SET NULL';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'public.chat_reactions'::REGCLASS AND conname = 'chat_reactions_user_id_fkey'
+  ) THEN
+    EXECUTE 'ALTER TABLE public.chat_reactions ADD CONSTRAINT chat_reactions_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(auth_user_id) ON DELETE CASCADE';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'public.team_photos'::REGCLASS AND conname = 'team_photos_author_id_fkey'
+  ) THEN
+    EXECUTE 'ALTER TABLE public.team_photos ADD CONSTRAINT team_photos_author_id_fkey FOREIGN KEY (author_id) REFERENCES public.users(auth_user_id) ON DELETE CASCADE';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'public.event_rsvps'::REGCLASS AND conname = 'event_rsvps_user_id_fkey'
+  ) THEN
+    EXECUTE 'ALTER TABLE public.event_rsvps ADD CONSTRAINT event_rsvps_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(auth_user_id) ON DELETE CASCADE';
+  END IF;
+END;
+$$;
+
 -- RLS policies for authenticated users and group-scoped application access.
 ALTER TABLE groups ENABLE ROW LEVEL SECURITY;
 ALTER TABLE admin_group_categories ENABLE ROW LEVEL SECURITY;
@@ -132,7 +300,7 @@ SECURITY DEFINER
 SET search_path = public
 STABLE
 AS $$
-  SELECT id
+  SELECT auth_user_id
   FROM public.users
   WHERE auth_user_id = auth.uid()::TEXT
      OR LOWER(email) = LOWER((auth.jwt() ->> 'email'))
@@ -146,7 +314,7 @@ SECURITY DEFINER
 SET search_path = public
 STABLE
 AS $$
-  SELECT role FROM public.users WHERE id = public.current_profile_id()
+  SELECT role FROM public.users WHERE auth_user_id = public.current_profile_id()
 $$;
 
 CREATE OR REPLACE FUNCTION public.current_profile_group_id()
@@ -156,7 +324,7 @@ SECURITY DEFINER
 SET search_path = public
 STABLE
 AS $$
-  SELECT group_id FROM public.users WHERE id = public.current_profile_id()
+  SELECT group_id FROM public.users WHERE auth_user_id = public.current_profile_id()
 $$;
 
 CREATE OR REPLACE FUNCTION public.is_super_admin()
@@ -219,7 +387,7 @@ STABLE
 AS $$
   SELECT reactor.full_name
   FROM public.chat_reactions AS reaction
-  JOIN public.users AS reactor ON reactor.id = reaction.user_id
+  JOIN public.users AS reactor ON reactor.auth_user_id = reaction.user_id
   WHERE auth.uid() IS NOT NULL
     AND public.can_react_to_chat(p_chat_id)
     AND reaction.chat_id = p_chat_id
@@ -288,7 +456,7 @@ CREATE POLICY groups_select_for_member ON groups
 DROP POLICY IF EXISTS groups_insert_for_leader ON groups;
 CREATE POLICY groups_insert_for_leader ON groups
   FOR INSERT TO authenticated
-  WITH CHECK (public.is_super_admin() OR public.current_profile_role() IN ('director', 'admin'));
+  WITH CHECK (public.is_super_admin());
 
 DROP POLICY IF EXISTS groups_update_for_leader ON groups;
 CREATE POLICY groups_update_for_leader ON groups
@@ -326,7 +494,7 @@ DROP POLICY IF EXISTS users_select_for_group ON users;
 CREATE POLICY users_select_for_group ON users
   FOR SELECT TO authenticated
   USING (
-    id = public.current_profile_id()
+    auth_user_id = public.current_profile_id()
     OR public.is_group_leader(group_id)
     OR (group_id IS NOT NULL AND group_id = public.current_profile_group_id())
   );
@@ -339,8 +507,16 @@ CREATE POLICY users_insert_for_leader ON users
 DROP POLICY IF EXISTS users_update_for_owner_or_leader ON users;
 CREATE POLICY users_update_for_owner_or_leader ON users
   FOR UPDATE TO authenticated
-  USING (id = public.current_profile_id() OR public.is_group_leader(group_id))
-  WITH CHECK (id = public.current_profile_id() OR public.is_group_leader(group_id));
+  USING (auth_user_id = public.current_profile_id() OR public.is_group_leader(group_id))
+  WITH CHECK (
+    public.is_super_admin()
+    OR (
+      auth_user_id = public.current_profile_id()
+      AND group_id IS NOT DISTINCT FROM public.current_profile_group_id()
+      AND role IS NOT DISTINCT FROM public.current_profile_role()
+    )
+    OR public.is_group_leader(group_id)
+  );
 
 DROP POLICY IF EXISTS users_delete_for_leader ON users;
 CREATE POLICY users_delete_for_leader ON users
@@ -374,11 +550,11 @@ AS $$
       groups.country,
       CASE
         WHEN COALESCE(cardinality(chat_logs.evangelists), 0) = 0
-          THEN ARRAY[users.full_name]
+          THEN ARRAY[COALESCE(users.auth_user_id, users.full_name, 'Unknown')]
         ELSE chat_logs.evangelists
       END AS evangelists
     FROM public.chat_logs AS chat_logs
-    JOIN public.users AS users ON users.id = chat_logs.author_id
+    LEFT JOIN public.users AS users ON users.auth_user_id = chat_logs.author_id
     JOIN public.groups AS groups ON groups.id = chat_logs.group_id
     WHERE auth.uid() IS NOT NULL
       AND chat_logs.created_at >= NOW() - INTERVAL '24 hours'
@@ -390,26 +566,28 @@ AS $$
       recent_chats.group_id,
       recent_chats.group_name,
       recent_chats.country,
-      normalized_team.participant_keys,
-      display_team.participants
+      teams.participant_keys,
+      teams.participants
     FROM recent_chats
     CROSS JOIN LATERAL (
-      SELECT ARRAY_AGG(team.person_key ORDER BY team.person_key) AS participant_keys
+      SELECT
+        ARRAY_AGG(team.person_key ORDER BY team.person_key) AS participant_keys,
+        ARRAY_AGG(team.person_name ORDER BY team.person_key) AS participants
       FROM (
-        SELECT DISTINCT LOWER(BTRIM(person_name)) AS person_key
-        FROM UNNEST(recent_chats.evangelists) AS names(person_name)
-        WHERE BTRIM(person_name) <> ''
+        SELECT
+          LOWER(BTRIM(participant.value)) AS person_key,
+          MIN(BTRIM(COALESCE(user_profile.full_name, participant.value))) AS person_name
+        FROM UNNEST(recent_chats.evangelists) AS participant(value)
+        LEFT JOIN LATERAL (
+          SELECT users.full_name
+          FROM public.users AS users
+          WHERE users.auth_user_id = participant.value
+          LIMIT 1
+        ) AS user_profile ON TRUE
+        WHERE BTRIM(participant.value) <> ''
+        GROUP BY LOWER(BTRIM(participant.value))
       ) AS team
-    ) AS normalized_team
-    CROSS JOIN LATERAL (
-      SELECT ARRAY_AGG(team.person_name ORDER BY team.person_key) AS participants
-      FROM (
-        SELECT LOWER(BTRIM(person_name)) AS person_key, MIN(BTRIM(person_name)) AS person_name
-        FROM UNNEST(recent_chats.evangelists) AS names(person_name)
-        WHERE BTRIM(person_name) <> ''
-        GROUP BY LOWER(BTRIM(person_name))
-      ) AS team
-    ) AS display_team
+    ) AS teams
   )
   SELECT
     chats_with_teams.participants,
@@ -460,11 +638,23 @@ AS $$
   SELECT
     chat_logs.id,
     chat_logs.author_id,
-    users.full_name,
+    COALESCE(users.full_name, ''),
     groups.name,
     chat_logs.person_name,
     chat_logs.log_date,
-    chat_logs.evangelists,
+    ARRAY(
+      SELECT COALESCE(
+        (
+          SELECT participant_user.full_name
+          FROM public.users AS participant_user
+          WHERE participant_user.auth_user_id = participant.value
+          LIMIT 1
+        ),
+        participant.value
+      )
+      FROM UNNEST(chat_logs.evangelists) WITH ORDINALITY AS participant(value, ordinal)
+      ORDER BY participant.ordinal
+    ),
     chat_logs.progress,
     chat_logs.heard_gospel_count,
     chat_logs.professed_count,
@@ -473,7 +663,7 @@ AS $$
     chat_logs.photo_url,
     chat_logs.created_at
   FROM public.chat_logs AS chat_logs
-  JOIN public.users AS users ON users.id = chat_logs.author_id
+  LEFT JOIN public.users AS users ON users.auth_user_id = chat_logs.author_id
   JOIN public.groups AS groups ON groups.id = chat_logs.group_id
   WHERE auth.uid() IS NOT NULL
     AND chat_logs.id = ANY(p_chat_ids)
@@ -598,7 +788,7 @@ DROP FUNCTION IF EXISTS public.admin_user_login_status();
 DROP FUNCTION IF EXISTS public.admin_user_setup_status();
 
 CREATE FUNCTION public.admin_user_setup_status()
-RETURNS TABLE(user_id TEXT, account_is_setup BOOLEAN)
+RETURNS TABLE(auth_user_id TEXT, account_is_setup BOOLEAN)
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = ''
@@ -611,7 +801,7 @@ BEGIN
 
   RETURN QUERY
   SELECT
-    app_user.id,
+    app_user.auth_user_id,
     auth_user.last_sign_in_at IS NOT NULL
       AND DATE_TRUNC('second', auth_user.last_sign_in_at)
         <> DATE_TRUNC('second', auth_user.created_at)

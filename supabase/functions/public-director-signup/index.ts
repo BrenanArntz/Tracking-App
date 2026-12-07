@@ -26,7 +26,6 @@ Deno.serve(async request => {
   }
 
   let groupId = '';
-  let directorId = '';
   let authUserId = '';
   let duplicateEmail = false;
   const adminClient = createClient(supabaseUrl, serviceRoleKey);
@@ -57,7 +56,7 @@ Deno.serve(async request => {
 
     const { data: existingUsers, error: userLookupError } = await adminClient
       .from('users')
-      .select('id')
+      .select('auth_user_id')
       .ilike('email', email)
       .limit(1);
     if (userLookupError) throw new Error(userLookupError.message);
@@ -76,7 +75,6 @@ Deno.serve(async request => {
     }
 
     groupId = `group_${crypto.randomUUID().replace(/-/g, '')}`;
-    directorId = `dir_${crypto.randomUUID().replace(/-/g, '')}`;
 
     const { error: groupInsertError } = await adminClient
       .from('groups')
@@ -125,7 +123,6 @@ Deno.serve(async request => {
     const { error: profileInsertError } = await adminClient
       .from('users')
       .insert({
-        id: directorId,
         auth_user_id: authUserId,
         full_name: name,
         email,
@@ -148,8 +145,8 @@ Deno.serve(async request => {
     return jsonResponse({ ok: true });
   } catch (error) {
     const cleanupErrors: string[] = [];
-    if (directorId) {
-      const { error } = await adminClient.from('users').delete().eq('id', directorId);
+    if (authUserId) {
+      const { error } = await adminClient.from('users').delete().eq('auth_user_id', authUserId);
       if (error) cleanupErrors.push(error.message);
     }
     if (groupId) {

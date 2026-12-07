@@ -1,7 +1,7 @@
 // Evangelism Tracker - Service Worker
 // Keep this simple during local development so stale app code does not
 // stick around and break the UI on repeated testing.
-const CACHE_NAME = 'evangelism-tracker-v31';
+const CACHE_NAME = 'evangelism-tracker-v32';
 const STATIC_ASSETS = [
   '',
   'index.html',
@@ -55,7 +55,7 @@ self.addEventListener('fetch', (event) => {
         return response;
       })
       .catch(() => {
-        return caches.match(request).then((cached) => {
+        return caches.match(request, { ignoreSearch: true }).then((cached) => {
           return cached || (request.mode === 'navigate' ? caches.match(appUrl('index.html')) : undefined);
         });
       })

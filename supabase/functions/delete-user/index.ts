@@ -37,7 +37,7 @@ Deno.serve(async request => {
     const adminClient = createClient(supabaseUrl, serviceRoleKey);
     const { data: callerProfilesByAuthId, error: callerAuthLookupError } = await adminClient
       .from('users')
-      .select('id, role, group_id')
+      .select('auth_user_id, role, group_id')
       .eq('auth_user_id', authData.user.id)
       .limit(1);
     if (callerAuthLookupError) return jsonResponse({ error: callerAuthLookupError.message }, 500);
@@ -46,7 +46,7 @@ Deno.serve(async request => {
     if (!callerProfile && authData.user.email) {
       const { data: callerProfilesByEmail, error: callerEmailLookupError } = await adminClient
         .from('users')
-        .select('id, role, group_id')
+        .select('auth_user_id, role, group_id')
         .ilike('email', authData.user.email)
         .limit(1);
       if (callerEmailLookupError) return jsonResponse({ error: callerEmailLookupError.message }, 500);
@@ -57,13 +57,13 @@ Deno.serve(async request => {
     }
 
     const requestBody = await request.json();
-    const targetUserId = String(requestBody.userId || '');
-    if (!targetUserId) return jsonResponse({ error: 'A user ID is required.' }, 400);
+    const targetAuthUserId = String(requestBody.authUserId || '');
+    if (!targetAuthUserId) return jsonResponse({ error: 'An auth user ID is required.' }, 400);
 
     const { data: targetProfile, error: targetProfileError } = await adminClient
       .from('users')
-      .select('id, role, group_id, email, auth_user_id')
-      .eq('id', targetUserId)
+      .select('auth_user_id, role, group_id, email')
+      .eq('auth_user_id', targetAuthUserId)
       .maybeSingle();
     if (targetProfileError || !targetProfile) return jsonResponse({ error: 'The target user was not found.' }, 404);
 
@@ -104,7 +104,7 @@ Deno.serve(async request => {
     const { error: profileDeleteError } = await adminClient
       .from('users')
       .delete()
-      .eq('id', targetUserId);
+      .eq('auth_user_id', targetAuthUserId);
     if (profileDeleteError) return jsonResponse({ error: profileDeleteError.message }, 500);
 
     return jsonResponse({ ok: true });

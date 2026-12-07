@@ -113,7 +113,7 @@ const logViewState = {
 let logRenderVersion = 0;
 
 function getReleaseNotesSeenKey(version) {
-  return `${releaseNotesSeenKeyPrefix}:${currentUser.id}:${version}`;
+  return `${releaseNotesSeenKeyPrefix}:${currentUser.authUserId}:${version}`;
 }
 
 function parseReleaseDate(value) {
@@ -309,12 +309,17 @@ function getStoredArray(key) {
 
 async function loadTeamDataFromSupabase() {
   const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
-  if (!supabase) return getStoredArray('evangelism_team');
+  if (!supabase) {
+    return getStoredArray('evangelism_team').map(member => ({
+      ...member,
+      authUserId: member.authUserId || ''
+    }));
+  }
 
   try {
     const { data, error } = await supabase
       .from('users')
-      .select('id, full_name, email, role, group_id, groups!group_id(name)');
+      .select('auth_user_id, full_name, email, role, group_id, groups!group_id(name)');
 
     if (error || !data) {
       console.warn('Supabase user query failed:', error ? error.message : 'No data returned.');
@@ -322,10 +327,11 @@ async function loadTeamDataFromSupabase() {
     }
 
     const mapped = data.map(user => ({
-      id: user.id,
+      authUserId: user.auth_user_id,
       name: user.full_name,
       email: user.email,
       role: user.role,
+      groupId: user.group_id,
       groupName: user.groups && user.groups.name ? user.groups.name : 'System'
     }));
 
@@ -346,7 +352,7 @@ async function loadTeamPhotosFromSupabase() {
     const groupId = await getEffectiveGroupIdAsync();
     const { data, error } = await supabase
       .from('team_photos')
-      .select('*')
+      .select('*, users!team_photos_author_id_fkey(full_name)')
       .eq('group_id', groupId)
       .order('created_at', { ascending: false });
 
@@ -359,7 +365,9 @@ async function loadTeamPhotosFromSupabase() {
       id: photo.id,
       groupName: getEffectiveGroupName(),
       authorId: photo.author_id,
-      authorName: photo.author_name || '',
+      authorName: photo.users && photo.users.full_name
+        ? photo.users.full_name
+        : getChatAuthorName({ authorId: photo.author_id }) || photo.author_name || '',
       photo: photo.photo_url || '',
       date: photo.photo_date || photo.created_at || '',
       note: photo.note || '',
@@ -399,7 +407,7 @@ async function loadChatLogsFromSupabase() {
     const mapped = data.map(log => ({
       id: log.id,
       authorId: log.author_id,
-      authorName: log.author_name || getChatAuthorName({ authorId: log.author_id }),
+      authorName: getChatAuthorName({ authorId: log.author_id }) || log.author_name || '',
       groupName: getEffectiveGroupName(),
       name: log.person_name,
       date: log.log_date,
@@ -809,13 +817,24 @@ function getProgressSymbol(level) {
 }
 
 function getChatAuthorName(log) {
-  if (log && log.authorName) return log.authorName;
-  if (currentUser && log && String(log.authorId) === String(currentUser.id)) return currentUser.name;
+  if (currentUser && log && String(log.authorId) === String(currentUser.authUserId)) return currentUser.name;
 
   const author = getStoredArray('evangelism_team').find(member => (
-    String(member.id) === String(log && log.authorId)
+    String(member.authUserId) === String(log && log.authorId)
   ));
-  return author ? author.name : '';
+  return author ? author.name : (log && log.authorName) || '';
+}
+
+function getEvangelistName(participantIdOrName) {
+  const participant = String(participantIdOrName || '');
+  const member = getStoredArray('evangelism_team').find(teamMember => (
+    teamMember.authUserId && String(teamMember.authUserId) === participant
+  ));
+  return member ? member.name : participant;
+}
+
+function getEvangelistNames(participants) {
+  return (participants || []).map(getEvangelistName);
 }
 
 async function loadChatReactions(chatIds) {
@@ -850,8 +869,8 @@ async function loadChatReactionUsers(chatId, reactionName) {
       ));
     const team = getStoredArray('evangelism_team');
     return reactions.map(reaction => {
-      if (String(reaction.userId) === String(currentUser.id)) return currentUser.name;
-      const member = team.find(user => String(user.id) === String(reaction.userId));
+      if (String(reaction.userId) === String(currentUser.authUserId)) return currentUser.name;
+      const member = team.find(user => String(user.authUserId) === String(reaction.userId));
       return member ? member.name : 'Team member';
     });
   }
@@ -877,7 +896,7 @@ function renderChatReactionControls(log, reactions, unavailable = false) {
     return {
       ...option,
       count: matching.length,
-      selected: matching.some(reaction => String(reaction.userId) === String(currentUser.id))
+      selected: matching.some(reaction => String(reaction.userId) === String(currentUser.authUserId))
     };
   });
 
@@ -1011,11 +1030,11 @@ async function toggleChatReaction(chatId, reactionName, button) {
       const result = alreadySelected
         ? await query.delete()
           .eq('chat_id', String(chatId))
-          .eq('user_id', String(currentUser.id))
+          .eq('user_id', String(currentUser.authUserId))
           .eq('emoji', reactionName)
         : await query.insert([{
           chat_id: String(chatId),
-          user_id: String(currentUser.id),
+          user_id: String(currentUser.authUserId),
           emoji: reactionName
         }]);
       if (result.error) throw new Error(result.error.message);
@@ -1023,13 +1042,13 @@ async function toggleChatReaction(chatId, reactionName, button) {
       const reactions = getStoredArray('evangelism_chat_reactions');
       const existingIndex = reactions.findIndex(reaction => (
         String(reaction.chatId) === String(chatId)
-        && String(reaction.userId) === String(currentUser.id)
+        && String(reaction.userId) === String(currentUser.authUserId)
         && reaction.emoji === reactionName
       ));
       if (existingIndex >= 0) {
         reactions.splice(existingIndex, 1);
       } else {
-        reactions.push({ chatId: String(chatId), userId: String(currentUser.id), emoji: reactionName });
+        reactions.push({ chatId: String(chatId), userId: String(currentUser.authUserId), emoji: reactionName });
       }
       localStorage.setItem('evangelism_chat_reactions', JSON.stringify(reactions));
     }
@@ -1051,6 +1070,10 @@ function getTypedEvangelistNames(value) {
     .filter(Boolean);
 }
 
+function normalizeChatParticipant(value) {
+  return String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
 function mergeEvangelistNames(names) {
   const seen = new Set();
   return names.filter(name => {
@@ -1059,6 +1082,44 @@ function mergeEvangelistNames(names) {
     seen.add(normalized);
     return true;
   });
+}
+
+function resolveEvangelistIds(participants) {
+  const targetGroup = getEffectiveGroupName();
+  const members = getStoredArray('evangelism_team')
+    .filter(member => member.groupName === targetGroup);
+
+  if (currentUser && currentUser.role !== 'super_admin'
+      && currentUser.groupName === targetGroup
+      && !members.some(member => String(member.authUserId) === String(currentUser.authUserId))) {
+    members.push(currentUser);
+  }
+
+  const membersByName = new Map();
+  const knownIds = new Map();
+  members.forEach(member => {
+    if (member.authUserId) {
+      knownIds.set(String(member.authUserId).toLowerCase(), String(member.authUserId));
+    }
+    const key = normalizeChatParticipant(member.name);
+    if (!key || !member.authUserId) return;
+    if (!membersByName.has(key)) membersByName.set(key, new Set());
+    membersByName.get(key).add(String(member.authUserId));
+  });
+
+  const resolved = (participants || []).map(participant => {
+    const value = String(participant || '').trim();
+    if (!value) return value;
+    const knownId = knownIds.get(value.toLowerCase());
+    if (knownId) return knownId;
+
+    const matchingIds = membersByName.get(normalizeChatParticipant(value));
+    return matchingIds && matchingIds.size === 1
+      ? Array.from(matchingIds)[0]
+      : value;
+  }).filter(Boolean);
+
+  return mergeEvangelistNames(resolved);
 }
 
 function normalizeWitnessNames(names) {
@@ -1261,22 +1322,31 @@ loginForm.addEventListener('submit', async (e) => {
     // Look up the user in the users table
     let { data: users, error } = await supabase
       .from('users')
-      .select('id, full_name, email, role, group_id, created_at, groups!group_id(name)')
+      .select('auth_user_id, full_name, email, role, group_id, created_at, groups!group_id(name)')
       .eq('auth_user_id', authUser.id);
 
+    if (error) throw new Error(error.message);
+
     if ((!users || users.length === 0) && authUser.email) {
-      const { data: usersByEmail } = await supabase
+      const { data: usersByEmail, error: emailLookupError } = await supabase
         .from('users')
-        .select('id, full_name, email, role, group_id, created_at, groups!group_id(name)')
+        .select('auth_user_id, full_name, email, role, group_id, created_at, groups!group_id(name)')
         .eq('email', authUser.email);
+      if (emailLookupError) throw new Error(emailLookupError.message);
 
       if (usersByEmail && usersByEmail.length) {
-        users = usersByEmail;
-        await supabase.from('users').update({ auth_user_id: authUser.id }).eq('id', usersByEmail[0].id);
+        const { data: linkedUser, error: linkError } = await supabase
+          .from('users')
+          .update({ auth_user_id: authUser.id })
+          .eq('email', authUser.email)
+          .select('auth_user_id, full_name, email, role, group_id, created_at, groups!group_id(name)')
+          .single();
+        if (linkError) throw new Error(linkError.message);
+        users = [linkedUser];
       }
     }
 
-    if (error || !users || users.length === 0) {
+    if (!users || users.length === 0) {
       alert('User profile not found. Please contact an administrator.');
       return;
     }
@@ -1289,7 +1359,7 @@ loginForm.addEventListener('submit', async (e) => {
 
     const userRecord = users[0];
     currentUser = {
-      id: userRecord.id,
+      authUserId: userRecord.auth_user_id,
       name: userRecord.full_name,
       email: userRecord.email,
       role: userRecord.role,
@@ -1349,29 +1419,38 @@ async function restoreSavedSession() {
 
     let { data: users, error } = await supabase
       .from('users')
-      .select('id, full_name, email, role, group_id, created_at, groups!group_id(name)')
+      .select('auth_user_id, full_name, email, role, group_id, created_at, groups!group_id(name)')
       .eq('auth_user_id', authUser.id);
 
+    if (error) throw new Error(error.message);
+
     if ((!users || users.length === 0) && authUser.email) {
-      const { data: usersByEmail } = await supabase
+      const { data: usersByEmail, error: emailLookupError } = await supabase
         .from('users')
-        .select('id, full_name, email, role, group_id, created_at, groups!group_id(name)')
+        .select('auth_user_id, full_name, email, role, group_id, created_at, groups!group_id(name)')
         .eq('email', authUser.email);
+      if (emailLookupError) throw new Error(emailLookupError.message);
 
       if (usersByEmail && usersByEmail.length) {
-        users = usersByEmail;
-        await supabase.from('users').update({ auth_user_id: authUser.id }).eq('id', usersByEmail[0].id);
+        const { data: linkedUser, error: linkError } = await supabase
+          .from('users')
+          .update({ auth_user_id: authUser.id })
+          .eq('email', authUser.email)
+          .select('auth_user_id, full_name, email, role, group_id, created_at, groups!group_id(name)')
+          .single();
+        if (linkError) throw new Error(linkError.message);
+        users = [linkedUser];
       }
     }
 
-    if (error || !users || users.length === 0) {
+    if (!users || users.length === 0) {
       localStorage.removeItem(STAY_SIGNED_IN_KEY);
       return;
     }
 
     const userRecord = users[0];
     currentUser = {
-      id: userRecord.id,
+      authUserId: userRecord.auth_user_id,
       name: userRecord.full_name,
       email: userRecord.email,
       role: userRecord.role,
@@ -1411,6 +1490,7 @@ async function showDashboard() {
   dashboardScreen.classList.add('active');
 
   const effectiveGroup = getEffectiveGroupName();
+  const team = await loadTeamDataFromSupabase();
 
   userDisplayName.textContent = currentUser.name;
   roleBadge.textContent = currentUser.role.replace('_', ' ');
@@ -1463,7 +1543,7 @@ async function showDashboard() {
   await renderLogs();
   await renderCalendar();
   await renderResources();
-  await renderTeam();
+  await renderTeam(null, team);
   await renderWitnessesToday();
   if (isSuper) await renderSuperAdminPanel();
   showReleaseNotesIfNeeded();
@@ -1757,13 +1837,15 @@ function renderEvangelistCheckboxes(container = document.getElementById('evangel
 
   container.innerHTML = '';
   localMembers.forEach(member => {
-    const isCurrentUser = member.id === currentUser.id;
-    const isChecked = selected.length > 0 ? selected.includes(member.name) : isCurrentUser;
+    const isCurrentUser = member.authUserId === currentUser.authUserId;
+    const isChecked = selected.length > 0
+      ? selected.includes(member.authUserId || member.name) || selected.includes(member.name)
+      : isCurrentUser;
 
     const label = document.createElement('label');
     label.className = `checkbox-chip ${isCurrentUser ? 'highlighted' : ''}`;
     label.innerHTML = `
-      <input type="checkbox" value="${escapeHtml(member.name)}" ${isChecked ? 'checked' : ''}>
+      <input type="checkbox" value="${escapeHtml(member.authUserId || member.name)}" ${isChecked ? 'checked' : ''}>
       ${escapeHtml(member.name)} ${isCurrentUser ? '(You)' : ''}
     `;
     container.appendChild(label);
@@ -1834,13 +1916,13 @@ document.getElementById('tracker-form').addEventListener('submit', async (e) => 
   const newLog = {
     id: String(Date.now()),
     createdAt: new Date().toISOString(),
-    authorId: currentUser.id,
+    authorId: currentUser.authUserId,
     authorName: currentUser.name,
     groupName: targetGroup,
     name: document.getElementById('person-name').value,
     date: document.getElementById('chat-date').value,
     location: document.getElementById('chat-location').value,
-    evangelists: mergeEvangelistNames([...selectedEvangelists, ...additionalEvangelists]),
+    evangelists: resolveEvangelistIds([...selectedEvangelists, ...additionalEvangelists]),
     progress: progress,
     heardGospelCount: progress >= 4 && progress <= 7 ? heardGospelCount : 0,
     professedCount: progress === 7 ? professedCount : 0,
@@ -1852,7 +1934,7 @@ document.getElementById('tracker-form').addEventListener('submit', async (e) => 
   const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
   if (supabase) {
     try {
-      const groupId = getEffectiveGroupId();
+      const groupId = await getEffectiveGroupIdAsync();
       const { error: insertError } = await supabase
         .from('chat_logs')
         .insert([{
@@ -1872,12 +1954,13 @@ document.getElementById('tracker-form').addEventListener('submit', async (e) => 
         }]);
 
       if (insertError) {
-        console.warn('Supabase insert failed:', insertError.message);
+        throw new Error(insertError.message);
       } else {
         console.log('Chat log saved to Supabase:', newLog.id);
       }
     } catch (err) {
-      console.warn('Supabase error:', err.message);
+      alert(`Unable to save the chat log: ${err.message}`);
+      return;
     }
   }
 
@@ -1936,7 +2019,7 @@ async function renderLogs(useCachedLogs = false) {
       const searchableText = [
         log.name,
         log.notes,
-        ...(log.evangelists || []),
+        ...getEvangelistNames(log.evangelists),
         getProgressLabel(log.progress),
         log.location
       ].join(' ').toLowerCase();
@@ -1965,14 +2048,17 @@ async function renderLogs(useCachedLogs = false) {
   if (renderVersion !== logRenderVersion || !teamLogDisclosure.open) return;
 
   visibleLogs.forEach(log => {
-    const isAuthorized = ['super_admin', 'director', 'admin'].includes(currentUser.role) || log.authorId === currentUser.id;
+    const isAuthorized = ['super_admin', 'director', 'admin'].includes(currentUser.role) || log.authorId === currentUser.authUserId;
 
     const li = document.createElement('li');
     li.className = 'log-item';
 
-    const tagsHtml = (log.evangelists || []).map(name => `
-      <span class="tag ${name === log.authorName ? 'logged-by' : ''}">${name}</span>
-    `).join('');
+    const tagsHtml = (log.evangelists || []).map(participant => {
+      const name = getEvangelistName(participant);
+      return `
+      <span class="tag ${name === log.authorName ? 'logged-by' : ''}">${escapeHtml(name)}</span>
+    `;
+    }).join('');
 
     const photoUrl = typeof log.photo === 'string' ? log.photo.trim() : '';
     const hasPhoto = photoUrl && !['null', 'undefined'].includes(photoUrl.toLowerCase());
@@ -2089,7 +2175,7 @@ window.openChatDetails = function(logId, logDetails = null) {
   document.getElementById('chat-details-progress').textContent = `${getProgressSymbol(log.progress)} ${getProgressLabel(log.progress)}`;
   document.getElementById('chat-details-author').textContent = getChatAuthorName(log) || 'Not provided';
   document.getElementById('chat-details-evangelists').innerHTML = (log.evangelists || []).length
-    ? log.evangelists.map(name => `<span class="tag">${escapeHtml(name)}</span>`).join('')
+    ? getEvangelistNames(log.evangelists).map(name => `<span class="tag">${escapeHtml(name)}</span>`).join('')
     : '<span class="detail-empty">None listed</span>';
 
   const counters = [];
@@ -2164,15 +2250,15 @@ function updateLogFilterOptions(logs) {
   const progressOptions = [...new Set(logs.map(log => String(log.progress || 0)))].sort((a, b) => Number(a) - Number(b));
   const evangelistOptions = [...new Set(logs.flatMap(log => log.evangelists || []))]
     .filter(Boolean)
-    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+    .sort((a, b) => getEvangelistName(a).localeCompare(getEvangelistName(b), undefined, { sensitivity: 'base' }));
 
   progressFilter.innerHTML = '<option value="all">All progress</option>';
   progressOptions.forEach(value => {
     progressFilter.insertAdjacentHTML('beforeend', `<option value="${escapeHtml(value)}">${escapeHtml(getProgressLabel(value))}</option>`);
   });
   evangelistFilter.innerHTML = '<option value="all">All evangelists</option>';
-  evangelistOptions.forEach(name => {
-    evangelistFilter.insertAdjacentHTML('beforeend', `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`);
+  evangelistOptions.forEach(participant => {
+    evangelistFilter.insertAdjacentHTML('beforeend', `<option value="${escapeHtml(participant)}">${escapeHtml(getEvangelistName(participant))}</option>`);
   });
 
   progressFilter.value = progressOptions.includes(logViewState.progress) ? logViewState.progress : 'all';
@@ -2216,9 +2302,13 @@ window.openEditModal = function(logId) {
   document.getElementById('edit-heard-gospel-count').value = Number(log.heardGospelCount || 1);
   document.getElementById('edit-professed-count').value = Number(log.professedCount || 1);
   document.getElementById('edit-chat-notes').value = log.notes;
-  const teamNames = new Set(getStoredArray('evangelism_team').map(member => String(member.name || '').toLowerCase()));
+  const teamIdentifiers = new Set(getStoredArray('evangelism_team').flatMap(member => [
+    String(member.name || '').toLowerCase(),
+    String(member.authUserId || '').toLowerCase()
+  ]));
   const additionalEvangelists = (log.evangelists || [])
-    .filter(name => !teamNames.has(String(name).toLowerCase()))
+    .filter(participant => !teamIdentifiers.has(String(participant).toLowerCase()))
+    .map(getEvangelistName)
     .join(', ');
   document.getElementById('edit-additional-evangelists').value = additionalEvangelists;
   toggleAdditionalEvangelists(true, Boolean(additionalEvangelists));
@@ -2265,7 +2355,7 @@ document.getElementById('edit-tracker-form').addEventListener('submit', async (e
     logs[index].date = document.getElementById('edit-chat-date').value;
     logs[index].location = document.getElementById('edit-chat-location').value;
     logs[index].notes = document.getElementById('edit-chat-notes').value;
-    logs[index].evangelists = mergeEvangelistNames([...selectedEvangelists, ...additionalEvangelists]);
+    logs[index].evangelists = resolveEvangelistIds([...selectedEvangelists, ...additionalEvangelists]);
     logs[index].progress = String(progressValue);
     logs[index].heardGospelCount = progressValue >= 4 && progressValue <= 7 ? Number(document.getElementById('edit-heard-gospel-count').value || 1) : 0;
     logs[index].professedCount = progressValue === 7 ? Number(document.getElementById('edit-professed-count').value || 1) : 0;
@@ -2296,12 +2386,13 @@ document.getElementById('edit-tracker-form').addEventListener('submit', async (e
           .eq('id', logId);
 
         if (updateError) {
-          console.warn('Supabase update failed:', updateError.message);
+          throw new Error(updateError.message);
         } else {
           console.log('Chat log updated in Supabase:', logId);
         }
       } catch (err) {
-        console.warn('Supabase error during update:', err.message);
+        alert(`Unable to update the chat log: ${err.message}`);
+        return;
       }
     }
 
@@ -2323,12 +2414,13 @@ window.deleteLog = async function(logId) {
           .eq('id', String(logId));
 
         if (deleteError) {
-          console.warn('Supabase delete failed:', deleteError.message);
+          throw new Error(deleteError.message);
         } else {
           console.log('Chat log deleted from Supabase:', logId);
         }
       } catch (err) {
-        console.warn('Supabase error during delete:', err.message);
+        alert(`Unable to delete the chat log: ${err.message}`);
+        return;
       }
     }
 
@@ -2464,7 +2556,7 @@ async function renderCalendar() {
       weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
     });
 
-    const currentRsvp = (evt.rsvps && evt.rsvps[currentUser.id]) || '';
+    const currentRsvp = (evt.rsvps && evt.rsvps[currentUser.authUserId]) || '';
     const eventLocation = typeof evt.location === 'string' ? evt.location.trim() : '';
     const mapsLink = eventLocation
       ? `<a class="event-navigation-link" href="${escapeHtml(getMapsUrl(eventLocation))}" aria-label="Navigate to ${escapeHtml(eventLocation)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M8 5h11v11"/></svg><span>Navigate</span></a>`
@@ -2476,7 +2568,7 @@ async function renderCalendar() {
     const not_goingNames = [];
     if (evt.rsvps) {
       Object.entries(evt.rsvps).forEach(([uId, response]) => {
-        const u = team.find(t => t.id === uId);
+        const u = team.find(t => t.authUserId === uId);
         if (u) {
           if (response === 'going') goingNames.push(u.name);
           if (response === 'maybe') maybeNames.push(u.name);
@@ -2532,19 +2624,19 @@ window.setRSVP = async function(eventId, status) {
   const evt = events.find(e => String(e.id) === String(eventId));
   if (evt) {
     if (!evt.rsvps) evt.rsvps = {};
-    evt.rsvps[currentUser.id] = status;
+    evt.rsvps[currentUser.authUserId] = status;
     localStorage.setItem('evangelism_events', JSON.stringify(events));
 
     const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
     if (supabase && currentUser) {
       try {
-        const rsvpId = `rsvp_${eventId}_${currentUser.id}`;
+        const rsvpId = `rsvp_${eventId}_${currentUser.authUserId}`;
         const { error: rsvpError } = await supabase
           .from('event_rsvps')
           .upsert([{
             id: rsvpId,
             event_id: String(eventId),
-            user_id: String(currentUser.id),
+            user_id: String(currentUser.authUserId),
             response: status
           }], { onConflict: 'event_id,user_id' });
 
@@ -2616,12 +2708,13 @@ document.getElementById('edit-event-form').addEventListener('submit', async (e) 
           .eq('id', id);
 
         if (updateError) {
-          console.warn('Supabase event update failed:', updateError.message);
+          throw new Error(updateError.message);
         } else {
           console.log('Event updated in Supabase:', id);
         }
       } catch (err) {
-        console.warn('Supabase error during event update:', err.message);
+        alert(`Unable to update the event: ${err.message}`);
+        return;
       }
     }
 
@@ -2642,12 +2735,13 @@ window.deleteEvent = async function(eventId) {
           .eq('id', String(eventId));
 
         if (deleteError) {
-          console.warn('Supabase event delete failed:', deleteError.message);
+          throw new Error(deleteError.message);
         } else {
           console.log('Event deleted from Supabase:', eventId);
         }
       } catch (err) {
-        console.warn('Supabase error during event delete:', err.message);
+        alert(`Unable to delete the event: ${err.message}`);
+        return;
       }
     }
 
@@ -2727,7 +2821,7 @@ document.getElementById('resource-form').addEventListener('submit', async (e) =>
   const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
   if (supabase) {
     try {
-      const groupId = getEffectiveGroupId();
+      const groupId = await getEffectiveGroupIdAsync();
       const resourceRows = [{
         id: resourceId,
         group_id: groupId,
@@ -2767,12 +2861,13 @@ document.getElementById('resource-form').addEventListener('submit', async (e) =>
       if (insertErrors.length) {
         console.warn('Some Supabase resource inserts failed:', insertErrors);
         alert(`The resource could not be added to every group. Run the resource ALTER TABLE statements in supabase-schema.sql and check Supabase row-level security policies. Details: ${insertErrors[0]}`);
-        if (insertErrors.some(error => error.startsWith(`${groupId}:`))) return;
+        return;
       } else {
         console.log('Resource saved to Supabase:', resourceId);
       }
     } catch (err) {
-      console.warn('Supabase error during resource insert:', err.message);
+      alert(`Unable to add the resource: ${err.message}`);
+      return;
     }
   }
 
@@ -2919,7 +3014,8 @@ document.getElementById('edit-resource-form').addEventListener('submit', async (
           if (removeDefaultError) throw new Error(removeDefaultError.message);
         }
       } catch (err) {
-        console.warn('Supabase error during resource update:', err.message);
+        alert(`Unable to update the resource: ${err.message}`);
+        return;
       }
     }
 
@@ -2940,12 +3036,13 @@ window.deleteResource = async function(id) {
           .eq('id', String(id));
 
         if (deleteError) {
-          console.warn('Supabase resource delete failed:', deleteError.message);
+          throw new Error(deleteError.message);
         } else {
           console.log('Resource deleted from Supabase:', id);
         }
       } catch (err) {
-        console.warn('Supabase error during resource delete:', err.message);
+        alert(`Unable to delete the resource: ${err.message}`);
+        return;
       }
     }
 
@@ -3039,7 +3136,7 @@ document.getElementById('rename-team-form').addEventListener('submit', async (e)
     }
   }
 
-  ['evangelism_team', 'evangelism_logs', 'evangelism_events', 'evangelism_resources'].forEach(key => {
+  ['evangelism_team', 'evangelism_logs', 'evangelism_events', 'evangelism_resources', 'evangelism_team_photos'].forEach(key => {
     const records = getStoredArray(key).map(record => (
       record.groupName === oldName ? { ...record, groupName: newName } : record
     ));
@@ -3065,6 +3162,9 @@ document.getElementById('rename-team-form').addEventListener('submit', async (e)
   }
 
   if (currentUser.role === 'director') currentUser.groupName = newName;
+  if (currentUser.role === 'super_admin') {
+    localStorage.setItem('evangelism_active_group', newName);
+  }
   activeGroupName = newName;
   if (['director', 'super_admin'].includes(currentUser.role)) {
     await setEffectiveGroupTimezone(newTimezone);
@@ -3082,6 +3182,227 @@ document.getElementById('rename-team-form').addEventListener('submit', async (e)
   alert(`Group settings updated successfully for "${newName}".`);
 });
 
+let memberLinkCandidates = [];
+let memberLinkCandidatesGroup = '';
+let memberLinkCandidatesLoaded = false;
+let memberLinkCandidatesPromise = null;
+let memberLinkCandidatesPromiseGroup = '';
+let selectedLegacyParticipantName = '';
+let selectedLegacyParticipantGroup = '';
+
+function isAuthUserId(value) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(value || '').trim());
+}
+
+async function loadChatParticipantRows(supabase, groupId) {
+  const rows = [];
+  const pageSize = 500;
+
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await supabase
+      .from('chat_logs')
+      .select('id, evangelists')
+      .eq('group_id', groupId)
+      .order('id')
+      .range(offset, offset + pageSize - 1);
+    if (error) throw new Error(error.message);
+
+    const page = data || [];
+    rows.push(...page);
+    if (page.length < pageSize) return rows;
+  }
+}
+
+function getLegacyParticipantCandidates(logRows, team, groupId, groupName) {
+  const groupMembers = team.filter(member => member.groupId
+    ? String(member.groupId) === String(groupId)
+    : member.groupName === groupName);
+  const knownParticipants = new Set(groupMembers.flatMap(member => [
+    normalizeChatParticipant(member.name),
+    normalizeChatParticipant(member.authUserId)
+  ]).filter(Boolean));
+  const candidates = new Map();
+
+  logRows.forEach(log => {
+    (log.evangelists || []).forEach(participant => {
+      const name = String(participant || '').trim().replace(/\s+/g, ' ');
+      const key = normalizeChatParticipant(name);
+      if (!key || knownParticipants.has(key) || isAuthUserId(name) || candidates.has(key)) return;
+      candidates.set(key, name);
+    });
+  });
+
+  return Array.from(candidates.values()).sort((first, second) => first.localeCompare(second));
+}
+
+async function refreshMemberLinkCandidates() {
+  const groupName = getEffectiveGroupName();
+  if (!groupName) return;
+
+  if (memberLinkCandidatesGroup !== groupName) {
+    memberLinkCandidatesGroup = groupName;
+    memberLinkCandidates = [];
+    memberLinkCandidatesLoaded = false;
+  }
+  if (memberLinkCandidatesLoaded) return;
+  if (memberLinkCandidatesPromise && memberLinkCandidatesPromiseGroup === groupName) {
+    return memberLinkCandidatesPromise;
+  }
+
+  memberLinkCandidatesPromiseGroup = groupName;
+  const request = (async () => {
+    const groupId = await getEffectiveGroupIdAsync();
+    const team = await loadTeamDataFromSupabase();
+    const localRows = getStoredArray('evangelism_logs')
+      .filter(log => log.groupName === groupName)
+      .map(log => ({ id: log.id, evangelists: log.evangelists || [] }));
+    let rows = localRows;
+    const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
+
+    if (supabase) {
+      try {
+        rows = await loadChatParticipantRows(supabase, groupId);
+      } catch (error) {
+        console.warn('Unable to load chat participant suggestions:', error);
+      }
+    }
+
+    if (getEffectiveGroupName() !== groupName) return;
+    memberLinkCandidates = getLegacyParticipantCandidates(rows, team, groupId, groupName);
+    memberLinkCandidatesLoaded = true;
+  })();
+  memberLinkCandidatesPromise = request;
+
+  try {
+    await request;
+  } finally {
+    if (memberLinkCandidatesPromise === request) {
+      memberLinkCandidatesPromise = null;
+      memberLinkCandidatesPromiseGroup = '';
+    }
+  }
+}
+
+function renderMemberLinkSuggestions() {
+  const input = document.getElementById('member-name');
+  const list = document.getElementById('member-link-suggestions');
+  const query = normalizeChatParticipant(input.value);
+  list.replaceChildren();
+
+  if (selectedLegacyParticipantName || query.length < 2) {
+    list.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+    return;
+  }
+
+  const matches = memberLinkCandidates.filter(name => normalizeChatParticipant(name).includes(query));
+  matches.forEach(name => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'location-suggestion member-link-suggestion';
+    button.setAttribute('role', 'option');
+    button.dataset.legacyName = name;
+
+    const nameLabel = document.createElement('span');
+    nameLabel.textContent = name;
+    const actionLabel = document.createElement('span');
+    actionLabel.className = 'member-link-suggestion-action';
+    actionLabel.textContent = 'Link Member';
+    button.append(nameLabel, actionLabel);
+    list.appendChild(button);
+  });
+
+  list.hidden = matches.length === 0;
+  input.setAttribute('aria-expanded', matches.length ? 'true' : 'false');
+}
+
+function renderMemberLinkSelection() {
+  const selection = document.getElementById('member-link-selection');
+  selection.replaceChildren();
+  selection.hidden = !selectedLegacyParticipantName;
+  if (!selectedLegacyParticipantName) return;
+
+  selection.appendChild(document.createTextNode(`Existing chats for "${selectedLegacyParticipantName}" will be linked. `));
+  const clearButton = document.createElement('button');
+  clearButton.type = 'button';
+  clearButton.className = 'member-link-clear';
+  clearButton.textContent = 'Remove link';
+  selection.appendChild(clearButton);
+}
+
+document.getElementById('member-name').addEventListener('input', () => {
+  renderMemberLinkSuggestions();
+  if (normalizeChatParticipant(document.getElementById('member-name').value).length >= 2
+      && !memberLinkCandidatesLoaded) {
+    refreshMemberLinkCandidates()
+      .then(renderMemberLinkSuggestions)
+      .catch(error => console.warn('Unable to prepare member-link suggestions:', error));
+  }
+});
+
+document.getElementById('member-link-suggestions').addEventListener('click', event => {
+  const suggestion = event.target.closest('.member-link-suggestion');
+  if (!suggestion) return;
+
+  selectedLegacyParticipantName = suggestion.dataset.legacyName;
+  selectedLegacyParticipantGroup = getEffectiveGroupName();
+  document.getElementById('member-name').value = selectedLegacyParticipantName;
+  document.getElementById('member-link-suggestions').hidden = true;
+  document.getElementById('member-name').setAttribute('aria-expanded', 'false');
+  renderMemberLinkSelection();
+});
+
+document.getElementById('member-link-selection').addEventListener('click', event => {
+  if (!event.target.closest('.member-link-clear')) return;
+  selectedLegacyParticipantName = '';
+  selectedLegacyParticipantGroup = '';
+  renderMemberLinkSelection();
+  renderMemberLinkSuggestions();
+});
+
+async function linkLegacyChatParticipants(supabase, groupId, legacyName, authUserId) {
+  let linkedCount = 0;
+  const legacyKey = normalizeChatParticipant(legacyName);
+
+  try {
+    const rows = await loadChatParticipantRows(supabase, groupId);
+    for (const log of rows) {
+      const participants = Array.isArray(log.evangelists) ? log.evangelists : [];
+      if (!participants.some(participant => normalizeChatParticipant(participant) === legacyKey)) continue;
+
+      const updatedParticipants = mergeEvangelistNames(participants.map(participant =>
+        normalizeChatParticipant(participant) === legacyKey ? authUserId : String(participant)
+      ));
+      const { data: updatedRows, error } = await supabase
+        .from('chat_logs')
+        .update({ evangelists: updatedParticipants, updated_at: new Date().toISOString() })
+        .eq('id', log.id)
+        .eq('group_id', groupId)
+        .select('id');
+      if (error) return { linkedCount, error: new Error(error.message) };
+      if (!updatedRows || updatedRows.length !== 1) {
+        return { linkedCount, error: new Error(`Chat log ${log.id} could not be updated.`) };
+      }
+
+      linkedCount += 1;
+      const cachedLogs = getStoredArray('evangelism_logs');
+      const cachedIndex = cachedLogs.findIndex(cachedLog => String(cachedLog.id) === String(log.id));
+      if (cachedIndex !== -1) {
+        cachedLogs[cachedIndex].evangelists = mergeEvangelistNames(
+          (cachedLogs[cachedIndex].evangelists || []).map(participant =>
+            normalizeChatParticipant(participant) === legacyKey ? authUserId : String(participant)
+          )
+        );
+        localStorage.setItem('evangelism_logs', JSON.stringify(cachedLogs));
+      }
+    }
+
+    return { linkedCount, error: null };
+  } catch (error) {
+    return { linkedCount, error };
+  }
+}
+
 document.getElementById('add-member-form').addEventListener('submit', async (e) => {
   e.preventDefault();
 
@@ -3091,27 +3412,40 @@ document.getElementById('add-member-form').addEventListener('submit', async (e) 
   }
 
   const targetGroup = getEffectiveGroupName();
-  const newMemberName = document.getElementById('member-name').value;
+  const newMemberName = document.getElementById('member-name').value.trim();
   const newMemberEmail = document.getElementById('member-email').value;
   const newMemberRole = document.getElementById('member-role').value;
+  const legacyNameToLink = selectedLegacyParticipantName;
+  const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
 
   if (currentUser.role === 'admin' && newMemberRole !== 'member') {
     alert('Administrators can only add basic members.');
     return;
   }
-
-  const newMemberId = 'user_' + Date.now();
+  if (legacyNameToLink && !supabase) {
+    alert('Linking previous chats requires an active connection. Please reconnect before adding this member.');
+    return;
+  }
+  if (legacyNameToLink && selectedLegacyParticipantGroup !== targetGroup) {
+    alert('The active group changed after you selected this name. Please select a suggestion for the current group.');
+    selectedLegacyParticipantName = '';
+    selectedLegacyParticipantGroup = '';
+    renderMemberLinkSelection();
+    return;
+  }
 
   const newMember = {
-    id: newMemberId,
+    authUserId: '',
     name: newMemberName,
     email: newMemberEmail,
     role: newMemberRole,
     groupName: targetGroup
   };
 
+  let memberNotice = '';
+  let linkNotice = '';
+
   // Try to save to Supabase first
-  const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
   if (supabase) {
     try {
       let { data: groupRows, error: groupLookupError } = await supabase
@@ -3139,6 +3473,7 @@ document.getElementById('add-member-form').addEventListener('submit', async (e) 
       }
 
       if (!groupId) throw new Error('The selected team could not be found.');
+      newMember.groupId = groupId;
 
       if (!window.createAuthUserForInvite) {
         throw new Error('Authentication setup is not available.');
@@ -3150,29 +3485,53 @@ document.getElementById('add-member-form').addEventListener('submit', async (e) 
       }
 
       const authUserId = authResult.data.user.id;
+      newMember.authUserId = authUserId;
 
       const { error: insertError } = await supabase
         .from('users')
         .insert([{
-          id: newMemberId,
+          auth_user_id: authUserId,
           full_name: newMemberName,
           email: newMemberEmail,
           role: newMemberRole,
-          group_id: groupId,
-          auth_user_id: authUserId
+          group_id: groupId
         }]);
 
       if (insertError) {
         throw new Error(insertError.message);
       } else {
-        console.log('User saved to Supabase:', newMemberId);
-        if (window.sendPasswordSetupEmail) {
-          const emailResult = await window.sendPasswordSetupEmail(newMemberEmail);
-          if (!emailResult.ok) {
-            console.warn('Password setup email status:', emailResult.message);
-            alert(`Member added, but password setup email could not be sent: ${emailResult.message}`);
+        console.log('User saved to Supabase:', authUserId);
+        if (legacyNameToLink) {
+          const linkResult = await linkLegacyChatParticipants(
+            supabase,
+            groupId,
+            legacyNameToLink,
+            authUserId
+          );
+          if (linkResult.error) {
+            console.warn('Unable to link existing chat participants:', linkResult.error);
+            const linkedChatLabel = linkResult.linkedCount === 1 ? 'chat' : 'chats';
+            linkNotice = `Member added, but linking chats for "${legacyNameToLink}" stopped after ${linkResult.linkedCount} ${linkedChatLabel}: ${linkResult.error.message}`;
+          } else if (linkResult.linkedCount) {
+            const linkedChatLabel = linkResult.linkedCount === 1 ? 'chat' : 'chats';
+            linkNotice = `Linked ${linkResult.linkedCount} previous ${linkedChatLabel} for "${legacyNameToLink}" to ${newMemberName}.`;
           } else {
-            alert(`Member added! A password setup email was sent to ${newMemberEmail}.`);
+            linkNotice = `Member added, but no existing chats contained "${legacyNameToLink}".`;
+          }
+        }
+
+        if (window.sendPasswordSetupEmail) {
+          try {
+            const emailResult = await window.sendPasswordSetupEmail(newMemberEmail);
+            if (!emailResult.ok) {
+              console.warn('Password setup email status:', emailResult.message);
+              memberNotice = `Member added, but password setup email could not be sent: ${emailResult.message}`;
+            } else {
+              memberNotice = `Member added! A password setup email was sent to ${newMemberEmail}.`;
+            }
+          } catch (error) {
+            console.warn('Password setup email failed:', error);
+            memberNotice = `Member added, but password setup email could not be sent: ${error.message}`;
           }
         }
       }
@@ -3189,8 +3548,21 @@ document.getElementById('add-member-form').addEventListener('submit', async (e) 
   localStorage.setItem('evangelism_team', JSON.stringify(team));
 
   document.getElementById('add-member-form').reset();
+  selectedLegacyParticipantName = '';
+  selectedLegacyParticipantGroup = '';
+  document.getElementById('member-link-suggestions').replaceChildren();
+  document.getElementById('member-name').setAttribute('aria-expanded', 'false');
+  renderMemberLinkSelection();
+  memberLinkCandidates = [];
+  memberLinkCandidatesLoaded = false;
   await renderTeam();
   renderEvangelistCheckboxes();
+  if (legacyNameToLink) {
+    await renderLogs();
+    await renderWitnessesToday();
+  }
+  const notices = [memberNotice, linkNotice].filter(Boolean);
+  if (notices.length) alert(notices.join('\n\n'));
 });
 
 function canManageUser(targetUser) {
@@ -3217,7 +3589,7 @@ function canManageAllTeamPhotos() {
 }
 
 function canManageTeamPhoto(photo) {
-  return canManageAllTeamPhotos() || (currentUser && photo.authorId === currentUser.id);
+  return canManageAllTeamPhotos() || (currentUser && photo.authorId === currentUser.authUserId);
 }
 
 function getTeamPhotosForCurrentUser(photos) {
@@ -3240,15 +3612,16 @@ async function renderTeamPhotos() {
   photos.forEach(photo => {
     const photoUrl = typeof photo.photo === 'string' ? photo.photo.trim() : '';
     if (!photoUrl || ['null', 'undefined'].includes(photoUrl.toLowerCase())) return;
+    const authorName = getChatAuthorName({ authorId: photo.authorId }) || photo.authorName || 'Team member';
 
     const item = document.createElement('article');
     item.className = 'team-photo-item';
     item.innerHTML = `
-      <img src="${escapeHtml(photoUrl)}" alt="Team photo added by ${escapeHtml(photo.authorName)}" class="team-photo-image">
+      <img src="${escapeHtml(photoUrl)}" alt="Team photo added by ${escapeHtml(authorName)}" class="team-photo-image">
       <div class="team-photo-meta">
         <strong>${escapeHtml(photo.date || 'Date not set')}</strong>
         <span>${escapeHtml(photo.note || 'No note added.')}</span>
-        <span>Added by ${escapeHtml(photo.authorName || 'Team member')}</span>
+        <span>Added by ${escapeHtml(authorName)}</span>
         ${canManageTeamPhoto(photo) ? `
           <div class="log-actions">
             <button type="button" class="btn-action edit" onclick="editTeamPhoto('${escapeHtml(String(photo.id))}')">Edit Photo</button>
@@ -3292,7 +3665,7 @@ document.getElementById('team-photo-form').addEventListener('submit', async (eve
   const newPhoto = {
     id: `team_photo_${Date.now()}`,
     groupName: getEffectiveGroupName(),
-    authorId: currentUser.id,
+    authorId: currentUser.authUserId,
     authorName: currentUser.name,
     photo: await uploadPhotoToStorage(file, 'team_photos'),
     date: photoDate,
@@ -3359,12 +3732,17 @@ document.getElementById('edit-team-photo-form').addEventListener('submit', async
   const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
 
   if (supabase) {
-    const { error } = await supabase.from('team_photos').update({
-      photo_url: photoData,
-      photo_date: photoDate,
-      note: photoNote
-    }).eq('id', photo.id);
-    if (error) console.warn('Supabase team photo update failed:', error.message);
+    try {
+      const { error } = await supabase.from('team_photos').update({
+        photo_url: photoData,
+        photo_date: photoDate,
+        note: photoNote
+      }).eq('id', photo.id);
+      if (error) throw new Error(error.message);
+    } catch (error) {
+      alert(`Unable to update the team photo: ${error.message}`);
+      return;
+    }
   }
 
   const storedPhotos = getStoredArray('evangelism_team_photos');
@@ -3387,8 +3765,13 @@ window.deleteTeamPhoto = async function(photoId) {
 
   const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
   if (supabase) {
-    const { error } = await supabase.from('team_photos').delete().eq('id', photo.id);
-    if (error) console.warn('Supabase team photo delete failed:', error.message);
+    try {
+      const { error } = await supabase.from('team_photos').delete().eq('id', photo.id);
+      if (error) throw new Error(error.message);
+    } catch (error) {
+      alert(`Unable to delete the team photo: ${error.message}`);
+      return;
+    }
   }
   const storedPhotos = getStoredArray('evangelism_team_photos')
     .filter(item => String(item.id) !== String(photo.id));
@@ -3396,10 +3779,10 @@ window.deleteTeamPhoto = async function(photoId) {
   await renderTeamPhotos();
 };
 
-async function renderTeam(logs = null) {
+async function renderTeam(logs = null, teamData = null) {
   if (!ensureUserSession()) return;
 
-  const team = await loadTeamDataFromSupabase();
+  const team = teamData || await loadTeamDataFromSupabase();
   await renderTeamStats(logs);
   await renderTeamPhotos();
   const teamList = document.getElementById('team-list');
@@ -3427,7 +3810,7 @@ async function renderTeam(logs = null) {
     const canEdit = canManageUser(m);
     const li = document.createElement('li');
     li.className = 'log-item';
-    const isAccountSetup = loginStatuses && loginStatuses.get(String(m.id));
+    const isAccountSetup = loginStatuses && loginStatuses.get(String(m.authUserId));
     const setupLabel = isAccountSetup === false
       ? '<span class="login-setup-badge">Account Not Setup</span>'
       : '';
@@ -3440,8 +3823,8 @@ async function renderTeam(logs = null) {
 
       ${canEdit ? `
         <div class="log-actions">
-          <button class="btn-action edit" onclick="openEditUserModal('${m.id}')">Edit Member</button>
-          <button class="btn-action delete" onclick="deleteUser('${m.id}')">Remove Member</button>
+          <button class="btn-action edit" onclick="openEditUserModal('${m.authUserId}')">Edit Member</button>
+          <button class="btn-action delete" onclick="deleteUser('${m.authUserId}')">Remove Member</button>
         </div>
       ` : ''}
     `;
@@ -3484,7 +3867,7 @@ async function loadAdminAccountSetupStatuses() {
   if (error) throw new Error(error.message);
 
   return new Map((data || []).map(status => [
-    String(status.user_id),
+    String(status.auth_user_id),
     Boolean(status.account_is_setup)
   ]));
 }
@@ -3585,9 +3968,8 @@ document.getElementById('appoint-director-form').addEventListener('submit', asyn
 
   const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
   const groupId = generateGroupId();
-  const directorId = 'dir_' + Date.now();
   const newDirector = {
-    id: directorId,
+    authUserId: '',
     name: directorName,
     email: directorEmail,
     role: 'director',
@@ -3640,15 +4022,15 @@ document.getElementById('appoint-director-form').addEventListener('submit', asyn
       }
 
       const authUserId = authResult.data.user.id;
+      newDirector.authUserId = authUserId;
       const { error: insertUserError } = await supabase
         .from('users')
         .insert([{
-          id: directorId,
+          auth_user_id: authUserId,
           full_name: directorName,
           email: directorEmail,
           role: 'director',
-          group_id: resolvedGroupId,
-          auth_user_id: authUserId
+          group_id: resolvedGroupId
         }]);
 
       if (insertUserError) {
@@ -3810,7 +4192,7 @@ async function loadRecentWitnessLogs() {
     const witnesses = new Map();
     recentLogs.forEach(log => {
       const names = normalizeWitnessNames(log.evangelists && log.evangelists.length
-        ? log.evangelists
+        ? getEvangelistNames(log.evangelists)
         : [getChatAuthorName(log)]);
       if (!names.length) return;
       const team = log.groupName || '';
@@ -3844,7 +4226,7 @@ function mapRecentWitnessChat(chat) {
     groupName: chat.group_name || '',
     name: chat.person_name || '',
     date: chat.log_date || '',
-    evangelists: chat.evangelists || [],
+    evangelists: getEvangelistNames(chat.evangelists || []),
     progress: chat.progress || 0,
     heardGospelCount: chat.heard_gospel_count || 0,
     professedCount: chat.professed_count || 0,
@@ -3958,9 +4340,12 @@ async function renderWitnessesToday() {
             chats.forEach(chat => {
               const chatItem = document.createElement('li');
               chatItem.className = 'log-item';
-              const tagsHtml = (chat.evangelists || []).map(name => `
+              const tagsHtml = (chat.evangelists || []).map(participant => {
+                const name = getEvangelistName(participant);
+                return `
                 <span class="tag ${name === chat.authorName ? 'logged-by' : ''}">${escapeHtml(name)}</span>
-              `).join('');
+              `;
+              }).join('');
               const photoUrl = typeof chat.photo === 'string' ? chat.photo.trim() : '';
               const photoHtml = photoUrl && !['null', 'undefined'].includes(photoUrl.toLowerCase())
                 ? `<img src="${escapeHtml(photoUrl)}" alt="Conversation photo" class="log-photo" />`
@@ -4224,15 +4609,16 @@ async function renderSuperAdminPanel({ reset = true } = {}) {
   if (supabase && groupIds.length) {
     const { data, error } = await supabase
       .from('users')
-      .select('id, full_name, email, role, group_id')
+      .select('auth_user_id, full_name, email, role, group_id')
       .in('group_id', groupIds);
     if (error) throw new Error(error.message);
     const groupNamesById = new Map(groups.map(group => [String(group.id), group.name]));
     team = (data || []).map(user => ({
-      id: user.id,
+      authUserId: user.auth_user_id,
       name: user.full_name,
       email: user.email,
       role: user.role,
+      groupId: user.group_id,
       groupName: groupNamesById.get(String(user.group_id)) || ''
     }));
   } else if (supabase) {
@@ -4305,7 +4691,7 @@ async function renderSuperAdminPanel({ reset = true } = {}) {
 
     if (director) {
       const roleLabel = director.role === 'super_admin' ? 'System Admin & Director' : 'Director';
-      const isAccountSetup = adminAccountSetupStatuses && adminAccountSetupStatuses.get(String(director.id));
+      const isAccountSetup = adminAccountSetupStatuses && adminAccountSetupStatuses.get(String(director.authUserId));
       const setupLabel = isAccountSetup === false
         ? '<span class="login-setup-badge">Account Not Setup</span>'
         : '';
@@ -4420,7 +4806,7 @@ async function renderSuperAdminPanel({ reset = true } = {}) {
       btnEdit.textContent = 'Edit Director';
       btnEdit.onclick = (e) => {
         e.stopPropagation();
-        openEditUserModal(director.id);
+        openEditUserModal(director.authUserId);
       };
       actionsDiv.appendChild(btnEdit);
 
@@ -4429,7 +4815,7 @@ async function renderSuperAdminPanel({ reset = true } = {}) {
       btnDelete.textContent = 'Remove Director';
       btnDelete.onclick = (e) => {
         e.stopPropagation();
-        deleteUser(director.id);
+        deleteUser(director.authUserId);
       };
       actionsDiv.appendChild(btnDelete);
     } else {
@@ -4508,7 +4894,7 @@ document.getElementById('admin-group-search').addEventListener('input', () => {
 // --- USER EDIT & DELETE MODAL (SUPER ADMIN & DIRECTORS) ---
 window.openEditUserModal = async function(userId) {
   const team = await loadTeamDataFromSupabase();
-  const u = team.find(m => m.id === userId);
+  const u = team.find(m => m.authUserId === userId);
   if (!u) return;
 
   if (!canManageUser(u)) {
@@ -4516,13 +4902,65 @@ window.openEditUserModal = async function(userId) {
     return;
   }
 
-  document.getElementById('edit-user-id').value = u.id;
+  document.getElementById('edit-user-id').value = u.authUserId;
   document.getElementById('edit-user-name').value = u.name;
   document.getElementById('edit-user-email').value = u.email;
   document.getElementById('edit-user-role').value = u.role;
   document.getElementById('edit-user-role').disabled = currentUser.role === 'admin';
-  document.getElementById('edit-user-group').value = u.groupName || '';
-  document.getElementById('edit-user-group').disabled = currentUser.role !== 'super_admin';
+
+  const groupSelect = document.getElementById('edit-user-group');
+  const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
+  let groups = [];
+  if (currentUser.role === 'super_admin') {
+    if (supabase) {
+      const { data, error } = await supabase.from('groups').select('id, name').order('name');
+      if (error) {
+        console.warn('Unable to load groups for user editing:', error.message);
+        alert('Unable to load groups. Please try again before editing this user.');
+        return;
+      }
+      groups = data || [];
+    } else {
+      groups = loadLocalGroupsFromStorage();
+    }
+  } else if (u.groupId || u.groupName) {
+    groups = [{ id: u.groupId || '', name: u.groupName || 'Current group' }];
+  }
+
+  groupSelect.innerHTML = '';
+  const addGroupOption = (group, isUnassigned) => {
+    const option = document.createElement('option');
+    option.value = group.id ? String(group.id) : (isUnassigned ? '' : group.name);
+    option.textContent = isUnassigned ? 'System (no group)' : group.name;
+    option.dataset.groupId = group.id ? String(group.id) : '';
+    option.dataset.groupName = isUnassigned ? 'System' : group.name;
+    groupSelect.appendChild(option);
+  };
+
+  if (currentUser.role === 'super_admin') {
+    addGroupOption({ id: '', name: 'System' }, true);
+  }
+  groups.forEach(group => addGroupOption(group, false));
+  if (!groupSelect.options.length) {
+    addGroupOption({ id: '', name: 'System' }, true);
+  }
+
+  let selectedGroup = u.groupId
+    ? Array.from(groupSelect.options).find(option => option.dataset.groupId === String(u.groupId))
+    : null;
+  if (!selectedGroup && u.groupName && u.groupName !== 'System') {
+    selectedGroup = Array.from(groupSelect.options).find(option => option.dataset.groupName === u.groupName);
+  }
+  if (!selectedGroup && u.groupId) {
+    addGroupOption({ id: u.groupId, name: u.groupName || 'Current group' }, false);
+    selectedGroup = groupSelect.options[groupSelect.options.length - 1];
+  }
+  if (selectedGroup) {
+    groupSelect.value = selectedGroup.value;
+  } else if (currentUser.role === 'super_admin') {
+    groupSelect.value = '';
+  }
+  groupSelect.disabled = currentUser.role !== 'super_admin';
 
   document.getElementById('edit-user-modal').classList.add('active');
 };
@@ -4536,17 +4974,21 @@ document.getElementById('edit-user-form').addEventListener('submit', async (e) =
 
   const uId = document.getElementById('edit-user-id').value;
   const updatedName = document.getElementById('edit-user-name').value.trim();
-  const updatedEmail = document.getElementById('edit-user-email').value.trim();
   const updatedRole = document.getElementById('edit-user-role').value;
-  const updatedGroupName = document.getElementById('edit-user-group').value.trim();
+  const groupSelect = document.getElementById('edit-user-group');
+  const selectedGroupOption = groupSelect.selectedOptions[0];
 
-  if (!uId || !updatedName || !updatedEmail) {
-    alert('Please complete the user name and email.');
+  if (!uId || !updatedName) {
+    alert('Please complete the user name.');
+    return;
+  }
+  if (!selectedGroupOption) {
+    alert('Please select a local group.');
     return;
   }
 
   const team = await loadTeamDataFromSupabase();
-  const targetUser = team.find(m => m.id === uId);
+  const targetUser = team.find(m => m.authUserId === uId);
   if (!targetUser || !canManageUser(targetUser)) {
     alert('You do not have permission to edit this account.');
     return;
@@ -4562,6 +5004,13 @@ document.getElementById('edit-user-form').addEventListener('submit', async (e) =
     return;
   }
 
+  const updatedGroupName = currentUser.role === 'super_admin'
+    ? selectedGroupOption.dataset.groupName
+    : targetUser.groupName;
+  let groupId = currentUser.role === 'super_admin'
+    ? selectedGroupOption.dataset.groupId || null
+    : targetUser.groupId || null;
+
   if (currentUser.role !== 'super_admin' && updatedGroupName !== targetUser.groupName) {
     alert('Only the System Admin can move a member to a different team.');
     return;
@@ -4570,33 +5019,21 @@ document.getElementById('edit-user-form').addEventListener('submit', async (e) =
   const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
 
   try {
-    let groupId = null;
-    if (supabase && updatedGroupName) {
-      let { data: groupRows } = await supabase
+    if (supabase && updatedGroupName !== 'System' && !groupId) {
+      const { data: groupRows, error: groupError } = await supabase
         .from('groups')
         .select('id')
         .eq('name', updatedGroupName)
         .limit(1);
-
+      if (groupError) throw new Error(groupError.message);
       if (!groupRows || !groupRows.length) {
-        const { data: insertedGroup, error: insertGroupError } = await supabase
-          .from('groups')
-          .upsert([{ id: generateGroupId(), name: updatedGroupName }], { onConflict: 'id' })
-          .select('id');
-
-        if (insertGroupError) {
-          console.warn('Group update failed:', insertGroupError.message);
-        } else if (insertedGroup && insertedGroup.length) {
-          groupId = insertedGroup[0].id;
-        }
-      } else {
-        groupId = groupRows[0].id;
+        throw new Error(`Group "${updatedGroupName}" no longer exists.`);
       }
+      groupId = groupRows[0].id;
     }
 
     const updatedUserPayload = {
       full_name: updatedName,
-      email: updatedEmail,
       role: updatedRole,
       group_id: groupId
     };
@@ -4605,32 +5042,57 @@ document.getElementById('edit-user-form').addEventListener('submit', async (e) =
       const { error: updateError } = await supabase
         .from('users')
         .update(updatedUserPayload)
-        .eq('id', uId);
+        .eq('auth_user_id', uId);
 
       if (updateError) {
-        console.warn('Supabase user update failed:', updateError.message);
+        throw new Error(updateError.message);
       }
     }
 
     const localTeam = getStoredArray('evangelism_team');
-    const index = localTeam.findIndex(m => m.id === uId);
+    const index = localTeam.findIndex(m => m.authUserId === uId);
     if (index !== -1) {
       localTeam[index].name = updatedName;
-      localTeam[index].email = updatedEmail;
       localTeam[index].role = updatedRole;
       localTeam[index].groupName = updatedGroupName;
+      localTeam[index].groupId = groupId;
       localStorage.setItem('evangelism_team', JSON.stringify(localTeam));
+    }
+
+    if (targetUser.name !== updatedName) {
+      if (supabase) {
+        const { error: photoUpdateError } = await supabase
+          .from('team_photos')
+          .update({ author_name: updatedName })
+          .eq('author_id', uId);
+        if (photoUpdateError) throw new Error(photoUpdateError.message);
+      }
+
+      const storedPhotos = getStoredArray('evangelism_team_photos').map(photo => (
+        String(photo.authorId) === String(uId) ? { ...photo, authorName: updatedName } : photo
+      ));
+      localStorage.setItem('evangelism_team_photos', JSON.stringify(storedPhotos));
+    }
+
+    if (currentUser && uId === currentUser.authUserId) {
+      currentUser.name = updatedName;
+      userDisplayName.textContent = updatedName;
     }
 
     document.getElementById('edit-user-modal').classList.remove('active');
     await renderTeam();
+    await renderTeamPhotos();
+    renderEvangelistCheckboxes();
+    await renderLogs();
+    await renderWitnessesToday();
+    await renderCalendar();
     if (currentUser && currentUser.role === 'super_admin') {
       invalidateAdminAccountSetupStatuses();
       await renderSuperAdminPanel();
     }
   } catch (error) {
     console.warn('User edit failed:', error);
-    alert('Unable to update this user right now.');
+    alert(`Unable to update this user right now: ${error.message}`);
   }
 });
 
@@ -4642,7 +5104,7 @@ window.deleteUser = async function(userId, groupNameToDelete = null) {
   if (!confirm(confirmMsg)) return;
 
   const team = await loadTeamDataFromSupabase();
-  const targetUser = team.find(m => m.id === userId);
+  const targetUser = team.find(m => m.authUserId === userId);
   if (!targetUser || !canManageUser(targetUser)) {
     alert('You do not have permission to delete this account.');
     return;
@@ -4653,7 +5115,7 @@ window.deleteUser = async function(userId, groupNameToDelete = null) {
   try {
     if (supabase) {
       const { data: deleteResult, error: deleteAuthError } = await supabase.functions.invoke('delete-user', {
-        body: { userId }
+        body: { authUserId: userId }
       });
       if (deleteAuthError) {
         let functionMessage = deleteAuthError.message;
@@ -4693,7 +5155,7 @@ window.deleteUser = async function(userId, groupNameToDelete = null) {
     }
 
     let localTeam = getStoredArray('evangelism_team');
-    localTeam = localTeam.filter(m => m.id !== userId);
+    localTeam = localTeam.filter(m => m.authUserId !== userId);
 
     if (groupNameToDelete) {
       localTeam = localTeam.filter(m => m.groupName !== groupNameToDelete);

@@ -400,7 +400,12 @@
             <form id="add-member-form">
               <div class="form-group">
                 <label for="member-name">Full Name</label>
-                <input type="text" id="member-name" placeholder="e.g., Alex Johnson" required>
+                <div class="member-link-autocomplete">
+                  <input type="text" id="member-name" placeholder="e.g., Alex Johnson" autocomplete="off" aria-autocomplete="list" aria-controls="member-link-suggestions" aria-expanded="false" aria-describedby="member-link-help" required>
+                  <div id="member-link-suggestions" class="location-suggestion-list member-link-suggestion-list" role="listbox" hidden></div>
+                </div>
+                <small id="member-link-selection" class="member-link-selection" role="status" hidden></small>
+                <small id="member-link-help">Suggestions come from unlinked participant names in this group’s chat logs.</small>
               </div>
               <div class="form-group">
                 <label for="member-email">Member Email</label>
@@ -564,7 +569,7 @@
       <div class="modal-content card">
         <div class="modal-header">
           <h3>Edit Conversation Log</h3>
-          <button id="close-modal-btn" class="btn-text">&times;</button>
+          <button id="close-modal-btn" class="btn-text" type="button" aria-label="Close">&times;</button>
         </div>
         <form id="edit-tracker-form">
           <input type="hidden" id="edit-log-id">
@@ -671,7 +676,7 @@
       <div class="modal-content card">
         <div class="modal-header">
           <h3>Edit Evangelism Outing</h3>
-          <button id="close-event-modal-btn" class="btn-text">&times;</button>
+          <button id="close-event-modal-btn" class="btn-text" type="button" aria-label="Close">&times;</button>
         </div>
         <form id="edit-event-form">
           <input type="hidden" id="edit-event-id">
@@ -710,7 +715,7 @@
       <div class="modal-content card">
         <div class="modal-header">
           <h3>Edit Resource</h3>
-          <button id="close-resource-modal-btn" class="btn-text">&times;</button>
+          <button id="close-resource-modal-btn" class="btn-text" type="button" aria-label="Close">&times;</button>
         </div>
         <form id="edit-resource-form">
           <input type="hidden" id="edit-resource-id">
@@ -740,7 +745,7 @@
       <div class="modal-content card">
         <div class="modal-header">
           <h3>Edit User Account</h3>
-          <button id="close-user-modal-btn" class="btn-text">&times;</button>
+          <button id="close-user-modal-btn" class="btn-text" type="button" aria-label="Close">&times;</button>
         </div>
         <form id="edit-user-form">
           <input type="hidden" id="edit-user-id">
@@ -750,7 +755,8 @@
           </div>
           <div class="form-group">
             <label for="edit-user-email">Email Address</label>
-            <input type="email" id="edit-user-email" required>
+            <input type="email" id="edit-user-email" disabled aria-describedby="edit-user-email-help">
+            <small id="edit-user-email-help">Email addresses are fixed to the account login.</small>
           </div>
           <div class="form-group">
             <label for="edit-user-role">Role</label>
@@ -762,7 +768,8 @@
           </div>
           <div class="form-group">
             <label for="edit-user-group">Local Group</label>
-            <input type="text" id="edit-user-group" required>
+            <select id="edit-user-group" aria-describedby="edit-user-group-help"></select>
+            <small id="edit-user-group-help">Only system admins can change a member’s group.</small>
           </div>
           <button type="submit" class="btn primary">Save Changes</button>
         </form>
@@ -829,7 +836,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="supabase.js"></script>
   <script src="release-notes.js"></script>
-  <script src="app.js?v=30"></script>
+  <script src="app.js?v=31"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
