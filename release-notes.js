@@ -1,5 +1,5 @@
 window.TRACKING_APP_CHANGELOG = {
-  version: '2.0.2',
+  version: '2.0.3',
   releaseDate: '12/7/2026',
   title: "What's new",
   changes: [
