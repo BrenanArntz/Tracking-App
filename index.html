@@ -1,0 +1,1441 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f6f7f2">
+  <title>GoWitness</title>
+  <link rel="stylesheet" href="/styles.css?v=event-status-only">
+  <script src="/tracking-app-host-config.js" defer></script>
+  <script src="/app.js?v=shared-events-layout" defer></script>
+</head>
+<body>
+  <svg hidden aria-hidden="true">
+    <symbol id="primary-team-star" viewBox="0 0 24 24">
+      <path d="m12 2 3 6.4 7 .9-5.1 5 1.2 7-6.1-3.3-6.1 3.3 1.2-7-5.1-5 7-.9Z"/>
+    </symbol>
+    <symbol id="team-promote-icon" viewBox="0 0 24 24">
+      <path d="M12 19V5m-5 5 5-5 5 5"/>
+    </symbol>
+    <symbol id="team-demote-icon" viewBox="0 0 24 24">
+      <path d="M12 5v14m-5-5 5 5 5-5"/>
+    </symbol>
+    <symbol id="team-remove-icon" viewBox="0 0 24 24">
+      <circle cx="8" cy="7" r="3"/>
+      <path d="M2 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m3-9h5"/>
+    </symbol>
+    <symbol id="map-pin-icon" viewBox="0 0 24 24">
+      <path d="M20 10c0 6-8 11-8 11S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/>
+    </symbol>
+    <symbol id="calendar-plus-icon" viewBox="0 0 24 24">
+      <path d="M8 2v4m8-4v4M3 10h18m-9 4v4m-2-2h4"/>
+      <rect x="3" y="4" width="18" height="18" rx="2"/>
+    </symbol>
+    <symbol id="calendar-icon" viewBox="0 0 24 24">
+      <rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/>
+    </symbol>
+    <symbol id="bulleted-list-icon" viewBox="0 0 24 24">
+      <path d="M9 6h12M9 12h12M9 18h12"/>
+      <circle cx="4" cy="6" r=".75"/><circle cx="4" cy="12" r=".75"/><circle cx="4" cy="18" r=".75"/>
+    </symbol>
+    <symbol id="layers-icon" viewBox="0 0 24 24">
+      <path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/>
+    </symbol>
+    <symbol id="checklist-icon" viewBox="0 0 24 24">
+      <path d="m3 6 2 2 4-4m-6 12 2 2 4-4m4-7h8m-8 10h8"/>
+    </symbol>
+    <symbol id="hourglass-icon" viewBox="0 0 24 24">
+      <path d="M6 3h12M6 21h12M7 3v3.5a3 3 0 0 0 1 2.2l4 3.3 4-3.3a3 3 0 0 0 1-2.2V3M7 21v-3.5a3 3 0 0 1 1-2.2l4-3.3 4 3.3a3 3 0 0 1 1 2.2V21"/>
+    </symbol>
+    <symbol id="circle-check-icon" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>
+    </symbol>
+    <symbol id="tentative-event-icon" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9"/>
+      <path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor" stroke="none"/>
+    </symbol>
+    <symbol id="check-icon" viewBox="0 0 24 24">
+      <path d="m5 12 4 4L19 6"/>
+    </symbol>
+    <symbol id="question-mark-icon" viewBox="0 0 24 24">
+      <path d="M8.2 7.7a3.8 3.8 0 1 1 7 2c-1.2 1.6-3.2 2.2-3.2 4.5" stroke-width="2.4"/>
+      <circle cx="12" cy="18.5" r="1.6" fill="currentColor" stroke="none"/>
+    </symbol>
+    <symbol id="cross-mark-icon" viewBox="0 0 24 24">
+      <path d="m6 6 12 12M18 6 6 18"/>
+    </symbol>
+    <symbol id="edit-icon" viewBox="0 0 24 24">
+      <path d="m4 16-1 5 5-1L20 8l-4-4L4 16Zm10-10 4 4"/>
+    </symbol>
+    <symbol id="eye-icon" viewBox="0 0 24 24">
+      <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/>
+      <circle cx="12" cy="12" r="2.5"/>
+    </symbol>
+    <symbol id="magnifying-glass-icon" viewBox="0 0 24 24">
+      <circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 4.5 4.5"/>
+    </symbol>
+    <symbol id="eye-off-icon" viewBox="0 0 24 24">
+      <path d="M3 3l18 18M9.5 6.3A12 12 0 0 1 12 6c6.5 0 10 6 10 6a16 16 0 0 1-3.2 3.5M6.4 7.7C3.6 9.5 2 12 2 12s3.5 6 10 6a11 11 0 0 0 4.3-.9"/>
+    </symbol>
+    <symbol id="copy-icon" viewBox="0 0 24 24">
+      <rect x="8" y="8" width="12" height="12" rx="2"/>
+      <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>
+    </symbol>
+    <symbol id="trash-icon" viewBox="0 0 24 24">
+      <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v6m4-6v6"/>
+    </symbol>
+    <symbol id="save-icon" viewBox="0 0 24 24">
+      <path d="M5 3h12l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm2 0v6h10V3M7 21v-7h10v7"/>
+    </symbol>
+    <symbol id="plus-icon" viewBox="0 0 24 24">
+      <path d="M12 5v14M5 12h14"/>
+    </symbol>
+    <symbol id="circle-plus-icon" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9"/>
+      <path d="M8 12h8m-4-4v8"/>
+    </symbol>
+    <symbol id="external-link-icon" viewBox="0 0 24 24">
+      <path d="M14 4h6v6m0-6-9 9m-2-8H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3"/>
+    </symbol>
+    <symbol id="download-icon" viewBox="0 0 24 24">
+      <path d="M12 3v12m-4-4 4 4 4-4M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>
+    </symbol>
+    <symbol id="upload-icon" viewBox="0 0 24 24">
+      <path d="M12 15V3m-4 4 4-4 4 4M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>
+    </symbol>
+    <symbol id="share-icon" viewBox="0 0 24 24">
+      <path d="M12 15V3m-4 4 4-4 4 4M7 10H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2h-1"/>
+    </symbol>
+    <symbol id="gear-icon" viewBox="0 0 24 24">
+      <path d="M10 3h4l.7 2.6 2 .9L19 5l2 3.5-2 1.8v2.4l2 1.8L19 18l-2.3-.9-2 .9L14 21h-4l-.7-3-2-.9L5 18l-2-3.5 2-1.8v-2.4L3 8.5 5 5l2.3 1.5 2-.9L10 3Z"/>
+      <circle cx="12" cy="11.8" r="3"/>
+    </symbol>
+    <symbol id="sun-icon" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="4"/>
+      <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/>
+    </symbol>
+    <symbol id="moon-icon" viewBox="0 0 24 24">
+      <path d="M20.8 14.3A8.9 8.9 0 0 1 9.7 3.2a9 9 0 1 0 11.1 11.1Z"/>
+    </symbol>
+    <symbol id="feedback-icon" viewBox="0 0 24 24">
+      <path d="M20 4H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3v3l4-3h9a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2ZM7 9h10M7 13h6"/>
+    </symbol>
+  </svg>
+  <header class="masthead">
+    <a href="#home" class="brand">
+      <svg aria-hidden="true" viewBox="0 0 20 20" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+        <path d="M10 2v16M4.5 7.5h11"/>
+      </svg>
+      GoWitness
+    </a>
+    <span class="local-label">Local prototype</span>
+  </header>
+
+  <main id="home">
+    <h1 id="home-title" tabindex="-1">Go serve your king!</h1>
+    <button type="button" class="button primary wide" data-new-chat>+ Chat</button>
+    <a href="#stats-chat-directory" class="button outline" id="staging-chat-feed-link" hidden>Staging chat feeds</a>
+    <a href="#account" class="button outline" id="hosted-stage-sign-in-link" hidden>Sign in to view chats</a>
+    <form id="staging-chat-sign-in" class="section fields" hidden>
+      <label>Staging test account password <input name="password" type="password" autocomplete="current-password" maxlength="256" required></label>
+      <button type="submit" class="button outline">Sign in to staging</button>
+      <p role="status"></p>
+    </form>
+    <section id="chat-sync" class="section" aria-label="Chat sync" hidden>
+      <p id="chat-sync-status" role="status"></p>
+      <button type="button" class="button outline" id="retry-chat-sync">Retry now</button>
+    </section>
+    <section id="streak-banner" class="streak" aria-labelledby="streak-title" hidden>
+      <span class="streak-icon" aria-hidden="true">🏆</span>
+      <div>
+        <h2 id="streak-title">Current witnessing streak</h2>
+        <p id="streak-value"></p>
+      </div>
+    </section>
+    <p id="skip-day-balance" class="skip-day-balance"></p>
+    <div class="welcome">
+      <button type="button" id="preview-confetti" title="Preview achievement confetti">Welcome back, Nick</button>
+    </div>
+    <section id="home-announcements" aria-label="Announcements" hidden></section>
+    <div class="activity">
+      <section class="activity-day" aria-labelledby="today-activity-title">
+        <div class="activity-heading">
+          <h2 id="today-activity-title"><button class="dashboard-section-toggle" type="button" aria-expanded="true" aria-controls="today-activity">Who witnessed today <span id="today-activity-count"></span></button></h2>
+          <button class="icon-button action-icon" type="button" id="refresh-activity" aria-label="Refresh witnessing activity" title="Refresh witnessing activity">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6m2-11v5h-5"/></svg>
+          </button>
+          <span id="activity-updated" class="activity-refresh-status" role="status"></span>
+        </div>
+        <div class="activity-content" id="today-activity"></div>
+      </section>
+      <section class="activity-day" aria-labelledby="yesterday-activity-title">
+        <div class="activity-heading">
+          <h2 id="yesterday-activity-title"><button class="dashboard-section-toggle" type="button" aria-expanded="true" aria-controls="yesterday-activity">Who witnessed yesterday <span id="yesterday-activity-count"></span></button></h2>
+        </div>
+        <div class="activity-content" id="yesterday-activity"></div>
+      </section>
+    </div>
+    <section class="section team-progress" aria-labelledby="progress-title">
+      <h2 id="progress-title">Team Achievements</h2>
+      <div id="achievement-feed"></div>
+      <div class="achievement-actions">
+        <button type="button" class="text-button" id="more-achievements" aria-controls="achievement-feed">View more achievements</button>
+        <button type="button" class="text-button" id="fewer-achievements" aria-controls="achievement-feed" hidden>Show fewer achievements</button>
+      </div>
+    </section>
+    <section class="section" aria-labelledby="today-title">
+      <h2 id="today-title"><button class="dashboard-section-toggle" type="button" aria-expanded="true" aria-controls="dashboard-chat-content">Today’s Chats <span class="count" id="today-count"></span></button></h2>
+      <div id="dashboard-chat-content">
+        <div id="today-list"></div>
+        <div class="history" id="earlier-chats" aria-live="polite"></div>
+        <div class="dashboard-chat-actions">
+          <button type="button" id="more-chats" class="text-button" aria-controls="today-list earlier-chats">View more chats</button>
+          <button type="button" id="collapse-dashboard-chats" class="icon-button action-icon" aria-label="Collapse chats" title="Collapse chats" aria-controls="today-list earlier-chats" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
+          </button>
+        </div>
+        <div class="full-log-link"><a href="#log" class="button outline">View full log of chats</a></div>
+      </div>
+    </section>
+    <section class="section" aria-labelledby="calendar-title">
+      <h2 id="calendar-title" class="visually-hidden">Calendar</h2>
+      <div class="calendar-card">
+        <div class="calendar-controls">
+          <button type="button" class="button outline" id="previous-month" aria-label="Previous month">‹</button>
+          <button type="button" class="calendar-month" id="calendar-month"></button>
+          <button type="button" class="button outline" id="next-month" aria-label="Next month">›</button>
+        </div>
+        <p class="calendar-totals" id="calendar-totals" role="status" aria-atomic="true"></p>
+        <div class="calendar-weekdays" aria-hidden="true">
+          <span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span>
+        </div>
+        <div id="calendar-days" aria-label="Days of the month"></div>
+      </div>
+    </section>
+    <ul class="recent-chat-totals" id="recent-chat-totals" aria-label="Recent witnessing totals"></ul>
+    <ul class="recent-chat-totals" id="home-team-totals" aria-label="Recent team chats, sample data"></ul>
+  </main>
+
+  <main id="member-profile" hidden>
+    <a href="#home" class="button outline" id="back-from-profile">← Back</a>
+    <h1 class="log-title" tabindex="-1"></h1>
+    <p id="member-profile-username" class="member-profile-meta"></p>
+    <p id="member-profile-meta" class="member-profile-meta"></p>
+    <details class="section account-disclosure" id="member-profile-chats" hidden>
+      <summary>Chats</summary>
+    </details>
+    <section class="section" id="member-goals-section" aria-labelledby="member-goals-title">
+      <h2 id="member-goals-title">Personal Goals</h2>
+      <div id="member-goals"></div>
+    </section>
+  </main>
+
+  <template id="profile-chat-controls">
+    <div class="fields">
+      <label>Date range <select>
+        <option value="all">All time</option>
+        <option value="30-days">Last 30 days</option>
+        <option value="6-months">Last 6 months</option>
+        <option value="12-months">Last 12 months</option>
+        <option value="this-year">This year</option>
+        <option value="last-year">Last year</option>
+        <option value="custom">Custom range</option>
+      </select></label>
+    </div>
+    <form class="fields log-custom-range" hidden>
+      <label>From <input name="from" type="date" required></label>
+      <label>Through <input name="through" type="date" required></label>
+      <button type="submit" class="button outline">Apply range</button>
+    </form>
+    <div class="history profile-chat-list"></div>
+    <button type="button" class="text-button profile-chat-more" hidden>View more chats</button>
+  </template>
+
+  <main id="log" hidden>
+    <a href="#home" class="button outline">← Home</a>
+    <p class="log-total"><strong id="log-chat-count">0</strong> <span id="log-count-label">chats logged</span></p>
+    <h1 class="log-title" tabindex="-1">Your witnessing log</h1>
+    <section class="section" aria-labelledby="log-progress-title">
+      <h2 id="log-progress-title">Chat Progress</h2>
+      <table class="progress-table"><thead><tr><th scope="col">Progress</th><th scope="col">Count</th></tr></thead><tbody id="progress-grid"></tbody></table>
+    </section>
+    <div class="fields log-filters">
+      <label>Date range
+        <select id="log-date-filter" aria-controls="history-list">
+          <option value="all">All dates</option>
+          <option value="30-days">Last 30 days</option>
+          <option value="6-months">Last 6 months</option>
+          <option value="12-months">Last 12 months</option>
+          <option value="this-year">This year</option>
+          <option value="last-year">Last year</option>
+          <option value="custom">Custom range</option>
+        </select>
+      </label>
+      <button type="button" class="button outline" id="clear-log-filters" hidden>Clear filters</button>
+    </div>
+    <form id="log-custom-range" class="fields log-custom-range" hidden>
+      <label>From <input type="date" name="from" required></label>
+      <label>Through <input type="date" name="through" required></label>
+      <button class="button outline" type="submit">Apply range</button>
+    </form>
+    <section class="section" aria-labelledby="history-title">
+      <h2 id="history-title" aria-live="polite">All chats</h2>
+      <div class="history" id="history-list"></div>
+    </section>
+  </main>
+
+  <main id="events" hidden>
+    <div class="events-heading">
+      <h1 tabindex="-1">Events</h1>
+      <div class="event-actions">
+        <div class="event-view-tools">
+          <button type="button" class="button outline page-heading-icon action-icon" id="cycle-event-filter" aria-label="RSVP filter: All Events. Show next filter" title="All Events">
+            <svg aria-hidden="true"><use href="#layers-icon"/></svg>
+          </button>
+          <button class="button outline page-heading-icon action-icon" type="button" id="cycle-event-view" aria-label="List view. Switch to calendar view" title="Switch to calendar view">
+            <svg aria-hidden="true"><use href="#bulleted-list-icon"/></svg>
+          </button>
+        </div>
+        <button class="button primary page-heading-icon" type="button" id="open-event-form" aria-label="Create event" title="Create event" aria-haspopup="dialog">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
+            <use href="#plus-icon"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+    <section class="section calendar-card" id="event-calendar" aria-label="Events calendar" hidden>
+      <div class="calendar-controls">
+        <button type="button" class="button outline" id="previous-event-month" aria-label="Previous event month">‹</button>
+        <button type="button" class="calendar-month" id="event-calendar-month"></button>
+        <button type="button" class="button outline" id="next-event-month" aria-label="Next event month">›</button>
+      </div>
+      <div class="calendar-weekdays" aria-hidden="true">
+        <span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span>
+      </div>
+      <div id="event-calendar-days"></div>
+    </section>
+    <section class="section" aria-labelledby="upcoming-events-title">
+      <h2 id="upcoming-events-title">
+        <button type="button" id="open-event-filter">
+          <span id="event-filter-label">Upcoming outings</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m17 2 4 4-4 4m4-4H7a4 4 0 0 0-4 4m4 12-4-4 4-4m-4 4h14a4 4 0 0 0 4-4"/></svg>
+        </button>
+      </h2>
+      <div id="event-list"></div>
+      <p id="event-status" role="status"></p>
+      <a href="#account?return=events" class="button outline" id="hosted-events-sign-in" hidden>Sign in to view events</a>
+    </section>
+  </main>
+
+  <main id="account" hidden>
+    <div class="account-page-heading">
+      <h1 tabindex="-1">Account</h1>
+      <div class="account-header-actions">
+        <button type="button" class="icon-button action-icon" id="open-feedback" aria-label="Send feedback" title="Send feedback" aria-haspopup="dialog">
+          <svg aria-hidden="true"><use href="#feedback-icon"/></svg>
+        </button>
+        <button type="button" class="icon-button action-icon" id="cycle-appearance" aria-label="Switch to dark mode">
+          <svg aria-hidden="true"><use href="#moon-icon"/></svg>
+        </button>
+      </div>
+    </div>
+    <section class="section" id="hosted-stage-account" aria-label="Staging account" hidden>
+      <form class="fields" id="hosted-stage-sign-in" hidden>
+        <label>Email <input name="email" type="email" autocomplete="username" required></label>
+        <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+        <button class="button primary" type="submit">Sign in to staging</button>
+      </form>
+      <button class="button outline" id="hosted-stage-sign-out" type="button" hidden>Sign out</button>
+      <p id="hosted-stage-account-status" role="status"></p>
+    </section>
+    <section class="section account-profile" aria-labelledby="account-profile-title">
+      <div>
+        <button type="button" id="view-account-photo" class="avatar-button" aria-label="View profile photo" aria-haspopup="dialog" hidden><img id="account-photo" class="account-avatar" alt=""></button>
+        <div class="account-profile-heading">
+          <h2 id="account-profile-title"></h2>
+          <button type="button" class="icon-button action-icon" id="edit-profile" aria-label="Edit profile" title="Edit profile" aria-haspopup="dialog">
+            <svg aria-hidden="true"><use href="#gear-icon"/></svg>
+          </button>
+        </div>
+        <dl class="account-identity">
+          <div><dt>Username</dt><dd id="account-username"></dd></div>
+          <div><dt>Display name</dt><dd id="account-display-name"></dd></div>
+          <div id="account-birthday-row" hidden><dt>Birthday</dt><dd id="account-birthday"></dd></div>
+          <div><dt>Member since</dt><dd id="account-member-since"></dd></div>
+        </dl>
+        <p id="account-profile-summary" hidden></p>
+      </div>
+    </section>
+    <section class="section" aria-labelledby="my-teams-title">
+      <div class="account-section-heading">
+        <h2 id="my-teams-title">My Teams</h2>
+        <button type="button" class="icon-button action-icon" id="add-team" aria-label="Add a team" title="Add a team" aria-haspopup="dialog">
+          <svg aria-hidden="true"><use href="#circle-plus-icon"/></svg>
+        </button>
+      </div>
+      <div id="account-team-list"></div>
+    </section>
+    <details class="section account-disclosure" id="account-chats">
+      <summary>Chats</summary>
+    </details>
+    <section class="section" aria-labelledby="account-goals-title">
+      <div class="account-section-heading"><h2 id="account-goals-title">Personal Goals</h2><button type="button" class="icon-button" id="create-goal" aria-label="Create a personal goal">+</button></div>
+      <div id="personal-goal-list"></div>
+      <details id="goal-history" hidden>
+        <summary>Goal History</summary>
+        <ul id="goal-history-list"></ul>
+      </details>
+    </section>
+    <details class="section account-disclosure" id="event-notification-defaults">
+      <summary>Event Notifications</summary>
+      <p class="reminder-channel">Via email</p>
+      <div class="reminder-offsets" id="email-offsets" role="group" aria-label="Email reminder timing"></div>
+      <div id="push-reminder-controls" hidden>
+        <p class="reminder-channel">Via push</p>
+        <div class="reminder-offsets" id="push-offsets" role="group" aria-label="Push reminder timing"></div>
+      </div>
+      <p class="reminder-channel" id="push-coming-soon">Push notifications coming soon</p>
+      <label class="upcoming-event-badge-setting">
+        <input type="checkbox" role="switch" id="upcoming-event-badge-setting" checked>
+        Upcoming Event Badge
+      </label>
+      <div class="notification-help">
+        <button type="button" id="notification-help-button" aria-label="About event notifications" aria-describedby="notification-help-text" aria-expanded="false"><span aria-hidden="true">?</span></button>
+        <p id="notification-help-text" role="tooltip">“Created” alerts you when a new event is posted. The other options remind you before an event. Clear all choices to turn off notifications.</p>
+      </div>
+    </details>
+    <details class="section account-disclosure" id="account-feedback">
+      <summary id="account-feedback-title">Feedback</summary>
+      <section aria-label="Feedback submissions">
+        <div class="feedback-inbox-controls">
+          <div class="feedback-filter-actions">
+            <div class="feedback-primary-controls">
+              <button type="button" class="button outline" id="open-account-feedback-inbox" aria-haspopup="dialog">Send feedback</button>
+              <select id="filter-feedback-subject" aria-label="Filter feedback by subject" aria-controls="feedback-inbox">
+                <option value="">All subjects</option>
+              </select>
+            </div>
+            <select id="filter-feedback-status" aria-label="Filter feedback by status" aria-controls="feedback-inbox">
+              <option value="">All statuses</option>
+            </select>
+            <select id="filter-feedback-notes" aria-label="Filter feedback by admin note" aria-controls="feedback-inbox">
+              <option value="">All reports</option>
+              <option value="with">With notes</option>
+              <option value="without">Without notes</option>
+            </select>
+          </div>
+        </div>
+        <p id="feedback-inbox-status" role="status"></p>
+        <div id="feedback-inbox"></div>
+      </section>
+    </details>
+    <details class="section account-disclosure" id="account-import-export" hidden>
+      <summary>Data</summary>
+      <div class="form-actions">
+        <button type="button" class="button outline" id="open-chat-import" aria-haspopup="dialog">Import chats</button>
+        <button type="button" class="button outline" id="open-chat-export" aria-haspopup="dialog">Export chats</button>
+        <button type="button" class="button outline team-removal-action" id="open-chat-deletion" aria-haspopup="dialog" hidden>Delete Chats</button>
+      </div>
+    </details>
+    <p id="account-status" role="status"></p>
+  </main>
+
+  <dialog id="chat-locality-permission" aria-labelledby="chat-locality-title" aria-describedby="chat-locality-description">
+    <h2 id="chat-locality-title">Save your city or town?</h2>
+    <p id="chat-locality-description">GoWitness briefly uses your device location to find the nearest city or town. Only the city or town is saved with your chat. You can still save chats without sharing your location.</p>
+    <form method="dialog" class="form-actions">
+      <button class="button primary" value="continue" autofocus>Continue</button>
+    </form>
+  </dialog>
+  <dialog id="chat-import" aria-labelledby="chat-import-title">
+    <h2 id="chat-import-title">Import chats</h2>
+    <form id="chat-import-form">
+      <div class="fields">
+        <label>CSV file <input id="chat-import-file" type="file" accept=".csv,text/csv" required></label>
+      </div>
+      <section id="chat-import-matching" aria-labelledby="chat-import-matching-title" hidden>
+        <h3 id="chat-import-matching-title">Match columns</h3>
+        <div id="chat-import-columns" class="fields"></div>
+        <button type="button" class="button outline" id="review-chat-import">Review rows</button>
+      </section>
+      <p id="chat-import-status" role="status"></p>
+      <ul id="chat-import-preview"></ul>
+      <div class="form-actions">
+        <button class="button outline" type="button" id="download-chat-import-skips" hidden>Download skipped rows</button>
+        <button class="button primary" type="submit" id="commit-chat-import" disabled>Import chats</button>
+        <button type="button" class="button outline" data-close-account-dialog>Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="chat-deletion" aria-labelledby="chat-deletion-title">
+    <h2 id="chat-deletion-title">Delete Chats</h2>
+    <form id="chat-deletion-form">
+      <p>You can delete chats you submitted, including shared chats.</p>
+      <div class="fields">
+        <label>Date range <select name="range">
+          <option value="all">All time</option>
+          <option value="custom">Custom date range</option>
+        </select></label>
+        <div class="fields log-custom-range" id="chat-deletion-dates" hidden>
+          <label>From <input name="from" type="date" required disabled></label>
+          <label>Through <input name="through" type="date" required disabled></label>
+        </div>
+      </div>
+      <ul class="field-errors" aria-live="polite"></ul>
+      <p id="chat-deletion-status" class="empty" role="status" hidden></p>
+      <div class="form-actions">
+        <button type="submit" class="button outline team-removal-action">Continue</button>
+        <button type="button" class="button outline" data-close-account-dialog>Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="confirm-chat-deletion" aria-labelledby="confirm-chat-deletion-title" aria-describedby="confirm-chat-deletion-scope">
+    <h2 id="confirm-chat-deletion-title">Are you sure you want to delete?</h2>
+    <p id="confirm-chat-deletion-scope"></p>
+    <form id="confirm-chat-deletion-form">
+      <div class="fields">
+        <label>Type DELETE ALL to confirm <input name="confirmation" autocomplete="off" autocapitalize="characters" spellcheck="false" required></label>
+      </div>
+      <p id="confirm-chat-deletion-status" class="empty" role="status"></p>
+      <div class="form-actions">
+        <button type="submit" class="button outline team-removal-action" disabled>Submit</button>
+        <button type="button" class="button outline" data-close-account-dialog>Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="chat-export" aria-labelledby="chat-export-title">
+    <h2 id="chat-export-title">Export chats</h2>
+    <form id="chat-export-form">
+      <div class="fields">
+        <label>Date range <select name="range">
+          <option value="all">All chats</option>
+          <option value="custom">Custom date range</option>
+        </select></label>
+        <div class="fields log-custom-range" id="chat-export-dates" hidden>
+          <label>From <input name="from" type="date" required disabled></label>
+          <label>Through <input name="through" type="date" required disabled></label>
+        </div>
+      </div>
+      <ul class="field-errors" aria-live="polite"></ul>
+      <p id="chat-export-status" class="empty" role="status" hidden></p>
+      <div class="form-actions">
+        <button type="submit" class="button primary">Download CSV</button>
+        <button type="button" class="button outline" data-close-account-dialog>Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="feedback-editor" aria-labelledby="feedback-title">
+    <h2 id="feedback-title">Send feedback</h2>
+    <form id="feedback-form">
+      <div class="fields">
+        <label>Subject <select name="type" required></select></label>
+        <label>Description <textarea name="description" rows="4" maxlength="2000" required></textarea></label>
+      </div>
+      <div aria-live="polite"><ul class="field-errors"></ul></div>
+      <p id="feedback-status" role="status"></p>
+      <div class="form-actions">
+        <button type="submit" class="button primary">Submit</button>
+        <button type="button" class="button outline" data-close-account-dialog>Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <main id="resources" hidden>
+    <div class="events-heading">
+      <h1 tabindex="-1">Resources</h1>
+      <button type="button" class="button primary page-heading-icon" id="add-resource" aria-label="Add resource" title="Add resource" aria-haspopup="dialog">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
+          <use href="#plus-icon"/>
+        </svg>
+      </button>
+    </div>
+    <div class="section" id="resource-list"></div>
+    <p id="resources-status" role="status"></p>
+  </main>
+
+  <dialog id="confirm-feedback-deletion" aria-labelledby="confirm-feedback-title" aria-describedby="confirm-feedback-description">
+    <h2 id="confirm-feedback-title">Delete feedback?</h2>
+    <p id="confirm-feedback-description"></p>
+    <p id="feedback-delete-status" role="status"></p>
+    <div class="form-actions">
+      <button type="button" class="button outline" data-close-account-dialog autofocus>Cancel</button>
+      <button type="button" class="button outline team-removal-action" id="delete-feedback">Delete feedback</button>
+    </div>
+  </dialog>
+
+  <dialog id="resource-editor" aria-labelledby="resource-editor-title">
+    <h2 id="resource-editor-title" tabindex="-1">Add resource</h2>
+    <form id="resource-form" novalidate>
+      <div class="fields">
+        <label>Title <input name="title" placeholder="Optional"></label>
+        <div class="resource-source-row">
+          <label>Link <input type="url" name="url" inputmode="url" autocomplete="url" placeholder="Optional"></label>
+          <button type="button" class="button outline action-icon" id="choose-resource-files" name="resourceUploads" aria-label="Upload files" title="Upload files">
+            <svg aria-hidden="true"><use href="#upload-icon"/></svg>
+          </button>
+          <input type="file" id="resource-file-input" multiple hidden>
+        </div>
+        <ul id="resource-attachment-list" aria-label="Attached files"></ul>
+        <label>Description <textarea name="description" rows="2"></textarea></label>
+        <label>Notes <textarea name="notes" rows="2"></textarea></label>
+        <label>Visible to <select name="visibility"></select></label>
+        <fieldset class="field-group" id="resource-teams-field" hidden>
+          <legend>Select teams</legend>
+          <div id="resource-team-choices"></div>
+        </fieldset>
+      </div>
+      <div aria-live="polite"><ul class="field-errors"></ul></div>
+      <p id="resource-form-status" role="status"></p>
+      <div class="form-actions resource-editor-actions">
+        <button type="submit" class="button primary" id="save-resource" aria-label="Save resource" title="Save resource">
+          <svg id="save-resource-icon" aria-hidden="true"><use href="#save-icon"/></svg>
+        </button>
+        <button type="button" class="button outline" data-close-account-dialog>Cancel</button>
+        <button type="button" class="icon-button action-icon" id="delete-resource" aria-label="Delete resource" title="Delete resource" aria-haspopup="dialog" hidden>
+          <svg aria-hidden="true"><use href="#trash-icon"/></svg>
+        </button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="confirm-resource-deletion" aria-labelledby="confirm-resource-deletion-title" aria-describedby="confirm-resource-deletion-name">
+    <h2 id="confirm-resource-deletion-title">Are you sure you want to delete this?</h2>
+    <p id="confirm-resource-deletion-name"></p>
+    <label>Type delete to confirm <input id="resource-delete-confirmation" autocomplete="off" autocapitalize="none"></label>
+    <p id="resource-delete-status" role="status"></p>
+    <div class="form-actions">
+      <button type="button" class="button outline" data-close-account-dialog autofocus>Cancel</button>
+      <button type="button" class="button outline team-removal-action" id="confirm-delete-resource" disabled>Delete resource</button>
+    </div>
+  </dialog>
+
+  <dialog id="resource-details" aria-labelledby="resource-details-title">
+    <h2 id="resource-details-title" tabindex="-1" autofocus></h2>
+    <p id="resource-details-meta" class="resource-meta"></p>
+    <dl id="resource-details-content"></dl>
+  </dialog>
+
+  <dialog id="profile-editor" aria-labelledby="profile-editor-title">
+    <h2 id="profile-editor-title">Edit profile</h2>
+    <form id="profile-form" novalidate>
+      <div class="fields">
+        <div class="profile-photo-field">
+          <span>Profile photo</span>
+          <button type="button" class="button outline" id="choose-profile-photo">Choose file</button>
+          <input id="profile-photo-file" type="file" accept="image/*" hidden>
+        </div>
+        <button type="button" class="avatar-button" id="profile-photo-preview" aria-label="View profile photo preview" aria-haspopup="dialog" hidden><img id="profile-photo-image" class="account-avatar" alt=""></button>
+        <label>First name <input name="firstName" required pattern="[A-Za-z]+" autocomplete="given-name"></label>
+        <label>Last name <input name="lastName" placeholder="Optional" pattern="[A-Za-z]+" autocomplete="family-name"></label>
+        <label>Display name <input name="displayName" placeholder="Optional" autocapitalize="words"></label>
+        <label id="profile-username-field" hidden>Username <input name="username" placeholder="Optional" maxlength="30" autocapitalize="none" autocomplete="off" spellcheck="false" disabled></label>
+        <label>Email <input name="email" type="email" pattern=".+@.+[.].+" autocomplete="email" placeholder="Recommended"></label>
+        <label>Home city <input name="city" placeholder="Optional" autocapitalize="words"></label>
+        <label>Church <input name="church" placeholder="Optional"></label>
+        <div class="date-time-field">
+          <span id="birthday-label">Birthday</span>
+          <button class="button outline" type="button" id="edit-birthday" aria-haspopup="dialog" aria-labelledby="birthday-label birthday-value">
+            <span id="birthday-value">Optional</span>
+            <svg aria-hidden="true" width="20" height="20"><use href="#calendar-icon"/></svg>
+          </button>
+          <input name="birthMonth" type="hidden"><input name="birthDay" type="hidden">
+        </div>
+      </div>
+      <div aria-live="polite"><ul class="field-errors"></ul></div>
+      <p id="profile-form-status" role="status"></p>
+      <div class="form-actions"><button type="submit" class="button primary" id="save-profile">Save profile</button><button type="button" class="button outline" data-close-account-dialog>Cancel</button></div>
+    </form>
+  </dialog>
+  <dialog id="profile-photo-viewer" class="photo-viewer" aria-label="Profile photo">
+    <div class="photo-viewer-frame" tabindex="-1" autofocus>
+      <img class="large-viewer-photo" id="large-profile-photo" alt="Profile photo">
+      <button type="button" class="icon-button action-icon photo-viewer-remove" id="remove-profile-photo" aria-label="Delete photo" title="Delete photo" hidden>
+        <svg aria-hidden="true"><use href="#trash-icon"/></svg>
+      </button>
+    </div>
+  </dialog>
+  <dialog id="birthday-picker" aria-labelledby="birthday-title">
+    <h2 id="birthday-title">Birthday</h2>
+    <div class="fields">
+      <label>Month <select id="birthday-month"></select></label>
+      <div id="birthday-days" aria-label="Day of month"></div>
+    </div>
+    <div class="form-actions"><button type="button" class="button outline" id="clear-birthday">Clear birthday</button><button type="button" class="button outline" data-close-account-dialog>Cancel</button></div>
+  </dialog>
+  <dialog id="goal-editor" aria-labelledby="goal-editor-title">
+    <h2 id="goal-editor-title">Create a personal goal</h2>
+    <div id="goal-presets" class="fields">
+      <button type="button" class="button outline" id="daily-goal-preset">Chat every day</button>
+      <button type="button" class="button outline" id="weekly-goal-preset">Chats per week</button>
+      <button type="button" class="button outline" id="frequency-goal-preset">Witness on more days</button>
+      <button type="button" class="button outline" id="timeframe-goal-preset">Chats in a set time</button>
+      <button type="button" class="text-button" id="other-goal-types">More goal types</button>
+    </div>
+    <form id="goal-form" hidden>
+      <div class="fields">
+        <label id="goal-type-field">Goal type <select name="type" id="goal-type"></select></label>
+        <label>Title (optional)<input name="title" placeholder="12 chats over the next two weeks"></label>
+        <label><span id="goal-target-label">Chats</span><input name="target" type="number" min="1" step="1" required></label>
+        <label id="goal-period-field">Repeat every <select name="period"><option value="day">Day</option><option value="week">Week</option><option value="month">Month</option><option value="year">Year</option></select></label>
+        <label id="goal-length-field" hidden><span id="goal-length-label">Days</span><input name="length" type="number" min="1" step="1"></label>
+        <label id="goal-unit-field" hidden>Measure the run in <select name="unit"><option value="weeks">Weeks</option><option value="months">Months</option></select></label>
+        <p id="goal-statement" class="empty"></p>
+      </div>
+      <div aria-live="polite"><ul class="field-errors"></ul></div>
+      <p id="goal-form-status" role="status"></p>
+      <div class="form-actions"><button type="submit" class="button primary" id="submit-goal">Create goal</button><button type="button" class="button outline" id="back-goal-type">Back</button><button type="button" class="button outline" data-close-account-dialog>Cancel</button><button type="button" class="button outline" id="delete-goal" hidden>Delete goal</button></div>
+    </form>
+  </dialog>
+  <dialog id="team-removal" aria-labelledby="team-removal-title" aria-describedby="team-removal-description">
+    <h2 id="team-removal-title"></h2>
+    <p id="team-removal-description"></p>
+    <div class="fields">
+      <label id="team-successor-field" hidden>New owner <select id="team-removal-successor"></select></label>
+      <label id="team-confirmation-field" hidden><span id="team-confirmation-label"></span>
+        <input id="team-removal-confirmation" autocomplete="off" spellcheck="false">
+      </label>
+    </div>
+    <p id="team-removal-status" role="status"></p>
+    <div class="form-actions">
+      <button type="button" class="button outline" data-close-account-dialog autofocus>Cancel</button>
+      <button type="button" class="button outline team-removal-action" id="confirm-team-removal"></button>
+    </div>
+  </dialog>
+  <dialog id="team-details" aria-labelledby="team-details-title">
+    <h2 id="team-details-title"></h2>
+    <p id="team-details-count" class="empty"></p>
+    <p id="team-details-description"></p>
+    <div id="team-details-roster" class="section"></div>
+    <details id="team-geographic-achievements" hidden>
+      <summary>Achievements</summary>
+      <ul></ul>
+    </details>
+    <p id="team-details-status" role="status"></p>
+    <form method="dialog" class="form-actions">
+      <button class="button outline">Done</button>
+      <button type="button" class="button outline" id="team-details-transfer" hidden>Transfer ownership</button>
+    </form>
+  </dialog>
+  <dialog id="team-editor" aria-labelledby="team-editor-title">
+    <h2 id="team-editor-title"></h2>
+    <form id="team-form">
+      <div class="fields" id="team-editor-fields"></div>
+      <div aria-live="polite"><ul class="field-errors"></ul></div>
+      <p id="team-form-status" role="status"></p>
+      <div class="form-actions">
+        <button type="submit" class="button primary" id="team-submit"></button>
+        <button type="button" class="button outline" id="switch-team-mode"></button>
+        <button type="button" class="button outline" id="back-from-team-editor">Cancel</button>
+      </div>
+      <div class="form-actions" id="team-editor-removals" hidden></div>
+    </form>
+  </dialog>
+
+  <main id="owner-operations" hidden>
+    <h1 tabindex="-1">Owner Operations</h1>
+    <p class="empty">Overview · Sample data</p>
+    <div class="fields">
+      <label>Date range <select id="owner-period">
+        <option value="7">Last 7 days</option>
+        <option value="30" selected>Last 30 days</option>
+        <option value="90">Last 90 days</option>
+        <option value="year">This year</option>
+        <option value="all">All time</option>
+        <option value="custom">Custom range</option>
+      </select></label>
+    </div>
+    <form id="owner-custom-range" class="fields log-custom-range" hidden>
+      <label>From <input name="from" type="date" required></label>
+      <label>Through <input name="through" type="date" required></label>
+      <button type="submit" class="button outline">Apply range</button>
+    </form>
+    <dl class="stats-totals" id="owner-totals" aria-label="App-wide totals"></dl>
+    <p class="empty">Active users signed in or submitted a conversation during the selected dates.</p>
+    <section class="section stats-highlight-panel" aria-labelledby="owner-growth-title">
+      <div class="stats-trend-heading">
+        <h2 id="owner-growth-title">Growth by month</h2>
+        <div class="stats-segments" id="owner-growth-metrics" role="group" aria-label="Growth metric"></div>
+      </div>
+      <ol class="stats-top-days" id="owner-growth"></ol>
+    </section>
+    <section class="section stats-highlight-panel" aria-labelledby="owner-audit-title">
+      <h2 id="owner-audit-title" tabindex="-1">Recent audit findings</h2>
+      <ul id="owner-audit-findings" class="owner-audit-findings"></ul>
+    </section>
+    <section class="section stats-highlight-panel" aria-labelledby="owner-chat-review-title">
+      <h2 id="owner-chat-review-title">Chats to Review</h2>
+      <p id="owner-chat-review-empty" class="empty">No chats flagged in this date range.</p>
+      <ul id="owner-chat-review-list" class="owner-audit-findings"></ul>
+    </section>
+    <div class="section owner-banners">
+      <details class="account-disclosure" id="owner-announcements">
+        <summary>Banners</summary>
+        <div id="owner-announcement-list"></div>
+        <details class="account-disclosure section">
+          <summary>Past banners</summary>
+          <div id="owner-past-announcement-list"></div>
+        </details>
+        <p id="owner-announcement-status" role="status"></p>
+      </details>
+      <button class="icon-button action-icon" type="button" id="create-home-announcement" aria-label="New banner" title="New banner" aria-haspopup="dialog">
+        <svg aria-hidden="true"><use href="#plus-icon"/></svg>
+      </button>
+    </div>
+    <details class="section account-disclosure" id="canceled-events">
+      <summary id="canceled-events-heading">Canceled events</summary>
+      <div id="canceled-event-list"><p class="empty">No canceled events.</p></div>
+      <p id="canceled-events-status" role="status"></p>
+    </details>
+  </main>
+
+  <main id="stats" hidden>
+    <h1 tabindex="-1">Stats</h1>
+    <p id="stats-no-teams" class="section empty" hidden>Join or create a team to see team statistics.</p>
+    <div id="stats-content" hidden>
+      <div class="fields stats-filters">
+        <label>Team <select id="stats-team"></select></label>
+        <label>Date range <select id="stats-period">
+          <option value="all">All Time</option>
+          <option value="week">This Week</option>
+          <option value="month">This Month</option>
+          <option value="year">This Year</option>
+          <option value="custom">Custom Range</option>
+        </select></label>
+      </div>
+      <form id="stats-custom-range" class="fields log-custom-range" hidden>
+        <label>From <input name="from" type="date" required></label>
+        <label>Through <input name="through" type="date" required></label>
+        <button type="submit" class="button outline">Apply range</button>
+      </form>
+      <p id="stats-sample-note" class="empty">Sample team statistics</p>
+      <section class="section stats-highlight-panel" aria-labelledby="stats-highlights-title">
+        <h2 id="stats-highlights-title">Top Days of All Time</h2>
+        <div class="stats-segments" id="stats-highlight-metrics" role="group" aria-label="Highlight metric"></div>
+        <h3 class="stats-ranking-title">Top 10 days</h3>
+        <ol id="stats-top-days" class="stats-top-days"></ol>
+        <p id="stats-top-days-empty" class="empty" hidden>No recorded counts for this metric and date range.</p>
+      </section>
+      <section class="section stats-highlight-panel" aria-labelledby="stats-trend-title">
+        <div class="stats-trend-heading">
+          <h2 id="stats-trend-title">Trends</h2>
+          <div class="stats-segments" id="stats-trend-period" role="group" aria-label="Trend interval"></div>
+        </div>
+        <div id="stats-trend-units" class="stats-segments" role="group" aria-label="Trend calculation" hidden>
+          <button type="button" id="stats-trend-total" aria-pressed="true">Total</button>
+          <button type="button" id="stats-trend-per-day" aria-pressed="false">Per day</button>
+        </div>
+        <dl class="stats-totals stats-trend-summary" id="stats-trend-summary" aria-label="Trend summary"></dl>
+        <div id="stats-trend-chart" class="stats-trend-chart"></div>
+        <p id="stats-trend-detail" class="empty" role="status"></p>
+      </section>
+      <dl id="stats-totals" class="stats-totals" aria-label="Team totals"></dl>
+      <p id="stats-count-note" class="empty" hidden></p>
+      <p id="stats-empty" class="empty" hidden>No chats in this date range.</p>
+      <section class="section" aria-labelledby="stats-progress-title">
+        <h2 id="stats-progress-title">Chat Progress</h2>
+        <table class="progress-table">
+          <thead><tr><th scope="col">Progress</th><th scope="col">Count</th><th scope="col">Share</th></tr></thead>
+          <tbody id="stats-progress"></tbody>
+        </table>
+      </section>
+    </div>
+    <div class="section form-actions">
+      <a href="#stats-chat-directory" class="button outline">Browse Chats</a>
+      <a href="#stats-member-directory" class="button outline">Members and guests</a>
+      <a href="#team-photos" class="button outline">Team Photos</a>
+    </div>
+  </main>
+
+  <main hidden id="stats-chat-directory" aria-labelledby="stats-chat-directory-title">
+    <a href="#stats" class="button outline">← Stats</a>
+    <h1 id="stats-chat-directory-title" tabindex="-1">Browse Chats</h1>
+    <p id="tracking-app-preview-status" class="empty" role="status" hidden></p>
+    <div id="staging-chat-feed-controls" class="fields" hidden>
+      <label>Chat feed <select id="staging-chat-feed-team"></select></label>
+      <button type="button" class="button outline" id="refresh-staging-chat-feed">Refresh staging chats</button>
+    </div>
+    <label>Search chats <input id="stats-chat-search" type="search" autocomplete="off" placeholder="Name, notes, witness, or location"></label>
+    <details id="stats-chat-filters">
+      <summary>Filters</summary>
+      <div class="fields">
+        <label>Witness <select id="stats-chat-witness"></select></label>
+        <label>Progress <select id="stats-chat-progress"></select></label>
+        <label>Sort <select id="stats-chat-sort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></label>
+      </div>
+    </details>
+    <p id="stats-chat-count" class="empty" role="status"></p>
+    <div id="stats-chat-results"></div>
+    <button id="stats-chat-more" type="button" class="button outline" hidden>Show more chats</button>
+  </main>
+
+  <main hidden id="stats-member-directory" aria-labelledby="stats-member-directory-title">
+    <a href="#stats" class="button outline">← Stats</a>
+    <h1 id="stats-member-directory-title" tabindex="-1">Members and guests</h1>
+    <div class="fields">
+      <label>Search members and guests <input id="stats-member-search" type="search" autocomplete="off"></label>
+      <label>Show <select id="stats-directory-type">
+        <option value="all">Members and guests</option>
+        <option value="members">Members</option>
+        <option value="guests">Guest witnesses</option>
+      </select></label>
+      <label>Team <select id="stats-member-team"></select></label>
+    </div>
+    <ul id="stats-member-list" class="stats-member-list"></ul>
+    <p id="stats-member-empty" class="empty" role="status" hidden>No members match.</p>
+  </main>
+
+  <main id="team-photos" hidden>
+    <a href="#stats" class="button outline">← Stats</a>
+    <div class="team-photos-heading">
+      <h1 tabindex="-1">Team Photos</h1>
+      <button id="add-team-photo" class="button primary" type="button" aria-haspopup="dialog">Add photo</button>
+    </div>
+    <div class="team-photo-filters fields">
+      <label>Search captions <input id="team-photo-search" type="search" autocomplete="off"></label>
+      <label>Team <select id="team-photo-team"></select></label>
+      <label>Uploader <select id="team-photo-uploader"></select></label>
+      <div class="date-time-field">
+        <span id="team-photo-date-label">Date range</span>
+        <button id="team-photo-date-range" class="button outline" type="button" aria-haspopup="dialog" aria-labelledby="team-photo-date-label team-photo-date-value">
+          <span id="team-photo-date-value">All dates</span>
+        </button>
+      </div>
+    </div>
+    <p id="team-photo-status" class="empty" role="status"></p>
+    <section id="team-photo-viewer" class="team-photo-viewer" aria-label="Photo gallery" hidden>
+      <div class="photo-viewer-frame">
+        <img id="team-photo-image" alt="">
+        <button id="previous-team-photo" type="button" class="button outline team-photo-arrow" aria-label="Previous photo">‹</button>
+        <button id="next-team-photo" type="button" class="button outline team-photo-arrow" aria-label="Next photo">›</button>
+        <button id="remove-team-photo" type="button" class="icon-button action-icon photo-viewer-remove" aria-label="Remove photo" title="Remove photo" hidden>
+          <svg aria-hidden="true"><use href="#trash-icon"/></svg>
+        </button>
+      </div>
+      <div id="team-photo-strip" class="team-photo-strip" role="group" aria-label="Photo thumbnails"></div>
+      <p id="team-photo-caption"></p>
+      <p id="team-photo-meta" class="empty"></p>
+      <p id="team-photo-position" class="visually-hidden" role="status"></p>
+    </section>
+  </main>
+
+  <dialog id="team-photo-upload" aria-labelledby="team-photo-upload-title">
+    <h2 id="team-photo-upload-title">Add a team photo</h2>
+    <form id="team-photo-form">
+      <div class="fields">
+        <label>Photo <input name="photo" type="file" accept="image/*" required></label>
+        <label>Team <select name="team" required></select></label>
+        <label>Photo date <input name="photoDate" type="date"></label>
+        <label>Caption <input name="caption" maxlength="120"></label>
+      </div>
+      <div aria-live="polite"><ul class="field-errors"></ul></div>
+      <p id="team-photo-upload-status" role="status"></p>
+      <div class="form-actions">
+        <button class="button primary" type="submit">Add photo</button>
+        <button id="cancel-team-photo-upload" class="button outline" type="button">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="team-photo-removal" aria-labelledby="team-photo-removal-title">
+    <h2 id="team-photo-removal-title">Remove this photo?</h2>
+    <p id="team-photo-removal-status" role="status"></p>
+    <div class="form-actions">
+      <button id="confirm-team-photo-removal" type="button" class="button danger">Remove photo</button>
+      <button id="cancel-team-photo-removal" type="button" class="button outline">Cancel</button>
+    </div>
+  </dialog>
+
+  <main id="donate" hidden>
+    <h1 tabindex="-1">Donate</h1>
+    <p class="section">Thank you for using GoWitness. Please pray that it helps more people share the gospel. If you’d like to give financially, consider supporting NeedGod.net.</p>
+
+    <section class="section donate-section" aria-labelledby="donate-ministry-title">
+      <h2 id="donate-ministry-title">Give to NeedGod.net</h2>
+      <p>Your gift supports free evangelism training, Scripture music, and online gospel outreach.</p>
+      <div class="form-actions">
+        <a class="button primary" href="https://www.needgod.net/donate" target="_blank" rel="noopener noreferrer">Donate to NeedGod.net</a>
+      </div>
+    </section>
+
+    <section class="section donate-section" aria-labelledby="donate-developer-title" hidden>
+      <h2 id="donate-developer-title">Help keep GoWitness running</h2>
+      <p>Your gift to Nick, the developer, helps cover hosting and ongoing development.</p>
+      <div class="form-actions">
+        <a class="button donate-venmo" href="https://venmo.com/u/wisda">Venmo</a>
+        <a class="button donate-cash-app" href="https://cash.app/$wisda" target="_blank" rel="noopener noreferrer">Cash App</a>
+      </div>
+      <p><button type="button" class="text-button" id="open-venmo-monthly-help" aria-haspopup="dialog">Monthly giving is available through Venmo.</button></p>
+      <p>GoWitness is free to use, and giving is optional.</p>
+    </section>
+  </main>
+
+  <main id="whats-new" hidden>
+    <h1 tabindex="-1">Change Log</h1>
+    <div class="update-history" id="update-history"></div>
+  </main>
+
+  <main id="chat" class="chat-compact-header" hidden>
+    <div class="picker-heading chat-heading">
+      <h1 id="chat-title" tabindex="-1"><button type="button" class="voice-memo-heading" id="voice-from-chat" aria-haspopup="dialog" aria-label="Log a conversation with a voice memo">Log a conversation</button></h1>
+      <button type="button" class="icon-button chat-form-icon" id="cancel-new-chat" aria-label="Cancel and return home" title="Cancel and return home">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <form id="chat-form" autocomplete="off" novalidate>
+      <div class="chat-progress-row">
+        <button type="button" class="icon-button chat-form-icon chat-compact-action record-memo-icon" id="record-chat-memo" aria-label="Record a voice memo" title="Record a voice memo" aria-haspopup="dialog">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5.25"/></svg>
+        </button>
+        <button type="button" class="selected-outcome" id="change-outcome" aria-haspopup="dialog">
+          <span id="outcome-label"></span>
+        </button>
+        <button type="button" class="icon-button chat-form-icon chat-compact-action" id="cancel-compact-chat" aria-label="Cancel and return home" title="Cancel and return home">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <div class="fields">
+        <div id="chat-counts">
+          <div id="professions-field">
+            <label for="chat-professions">Who professed faith</label>
+            <div class="chat-counter">
+              <button type="button" class="button outline count-step" data-step="down" aria-label="Decrease professions of faith">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg>
+              </button>
+              <input id="chat-professions" name="professions" type="number" min="0" step="1" inputmode="numeric" enterkeyhint="next">
+              <button type="button" class="button outline count-step" data-step="up" aria-label="Increase professions of faith">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
+              </button>
+            </div>
+          </div>
+          <div id="hearers-field">
+            <label for="chat-hearers">Who heard the gospel</label>
+            <div class="chat-counter">
+              <button type="button" class="button outline count-step" data-step="down" aria-label="Decrease gospel hearers">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg>
+              </button>
+              <input id="chat-hearers" name="hearers" type="number" min="0" step="1" inputmode="numeric" enterkeyhint="next">
+              <button type="button" class="button outline count-step" data-step="up" aria-label="Increase gospel hearers">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="chat-name-location">
+          <div class="chat-name-field">
+            <div class="chat-inline-field">
+              <label id="chat-person-label" for="chat-person-input">Name(s)</label>
+              <button type="button" id="chat-person-heading" aria-expanded="false" aria-controls="chat-person-options" hidden>Name(s)</button>
+              <input id="chat-person-input" name="person" aria-labelledby="chat-person-label" placeholder="Shadrach, Meshach, and Steve" autocomplete="off" enterkeyhint="next">
+            </div>
+            <div id="chat-person-options" class="chat-field-options" role="group" aria-label="Name actions" hidden>
+              <button type="button" id="reuse-chat-details">Reuse details</button>
+            </div>
+            <div class="chat-photo-field">
+              <button type="button" class="chat-photo-thumbnail" id="draft-chat-photo" aria-label="View attached chat photo" aria-haspopup="dialog" hidden><img alt=""></button>
+              <button type="button" class="button outline chat-photo-action" id="choose-chat-photo" aria-label="Add chat photo" title="Add chat photo">
+                <svg class="chat-photo-camera-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4 7h4l2-3h4l2 3h4a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z"/>
+                  <circle cx="12" cy="13.5" r="3.5"/>
+                </svg>
+                <svg class="chat-photo-upload-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 16V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>
+                </svg>
+              </button>
+              <input type="file" id="chat-photo-gallery" accept="image/*" hidden>
+            </div>
+          </div>
+          <div class="chat-location-field">
+            <label class="chat-inline-field"><span>Location</span><input name="location" placeholder="Babel Food Court" enterkeyhint="next"></label>
+            <div class="chat-field-options" id="chat-location-options" role="group" aria-label="Recent locations" hidden></div>
+          </div>
+        </div>
+        <label id="chat-event-field" class="chat-inline-field" hidden>
+          <span>Event</span><select id="chat-event-choice"></select>
+        </label>
+        <div class="date-time-field chat-date-duration">
+          <button class="button outline" type="button" id="edit-date-time" aria-haspopup="dialog">
+            <span id="chat-date-value"></span>
+            <span id="chat-time-value"></span>
+          </button>
+          <button class="button outline" type="button" id="cycle-chat-duration"></button>
+        </div>
+        <div class="chat-notes-field">
+          <div class="chat-inline-field">
+            <button type="button" id="chat-notes-heading" hidden>Notes</button>
+            <span id="chat-notes-label">Notes</span>
+            <textarea name="notes" class="auto-grow" aria-labelledby="chat-notes-label" rows="1" placeholder="Receptive. Works to faith alone."></textarea>
+          </div>
+          <div id="chat-notes-options" class="chat-field-options" role="group" aria-label="Notes suggestions" hidden>
+            <button type="button">Felixed</button>
+            <button type="button">Zero to hero</button>
+            <button type="button">Works to faith alone</button>
+            <button type="button">Receptive</button>
+            <button type="button">Resists deserving punishment</button>
+            <button type="button">New age / Spiritual</button>
+            <button type="button">Aggressive</button>
+          </div>
+        </div>
+        <div class="chat-church-field">
+          <div class="chat-inline-field">
+            <button type="button" id="chat-church-heading" aria-expanded="false" aria-controls="chat-church-options">Church</button>
+            <input name="church" aria-labelledby="chat-church-heading" placeholder="Catholic" enterkeyhint="done">
+          </div>
+          <div id="chat-church-options" class="chat-church-options chat-field-options" role="group" aria-label="Church suggestions" hidden>
+            <button type="button">Catholic Church</button>
+            <button type="button">Orthodox Church</button>
+            <button type="button">Baptist Church</button>
+            <button type="button">Pentecostal</button>
+            <button type="button">Mormon</button>
+            <button type="button">Jehovah’s Witnesses</button>
+            <button type="button">Doesn’t attend a church</button>
+            <button type="button">Looking for a church</button>
+          </div>
+        </div>
+      </div>
+      <div aria-live="polite"><ul class="field-errors"></ul></div>
+      <p id="form-status" role="status"></p>
+      <div class="chat-form-footer">
+        <div class="form-actions">
+          <button class="button primary" type="submit" value="home">Save</button>
+          <button class="button outline" type="submit" value="another" id="save-another" aria-label="Save + Start a new chat">Save +</button>
+        </div>
+        <fieldset class="field-group" id="partners-field">
+          <legend class="visually-hidden">Witnesser(s)</legend>
+          <div id="partner-options"></div>
+        </fieldset>
+      </div>
+    </form>
+  </main>
+
+  <main id="chat-saved" hidden>
+    <h1 tabindex="-1">Conversation saved</h1>
+    <a class="button outline" href="#home">Back to Home</a>
+  </main>
+
+  <dialog id="chat-edit-dialog" aria-labelledby="chat-edit-title">
+    <div class="picker-heading">
+      <h2 id="chat-edit-title" tabindex="-1" autofocus>Edit conversation</h2>
+      <button type="button" class="icon-button" id="close-chat-edit" aria-label="Close edit conversation">×</button>
+    </div>
+  </dialog>
+  <dialog id="staging-chat-editor" aria-labelledby="staging-chat-editor-title">
+    <h2 id="staging-chat-editor-title" tabindex="-1">Edit staging chat details</h2>
+    <form id="staging-chat-edit-form" class="fields">
+      <label>Name(s) <input name="person" maxlength="200"></label>
+      <label>Location <input name="location" maxlength="200"></label>
+      <label>Church <input name="church" maxlength="200"></label>
+      <label>Notes <textarea name="notes" rows="4" maxlength="4000"></textarea></label>
+      <div aria-live="polite"><ul class="field-errors"></ul></div>
+      <p id="staging-chat-edit-status" role="status"></p>
+      <div class="form-actions">
+        <button type="submit" class="button primary">Save changes</button>
+        <button type="button" class="button outline" data-close-account-dialog>Cancel</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="chat-photo-viewer" class="photo-viewer" aria-label="Chat photo">
+    <div class="photo-viewer-frame" tabindex="-1" autofocus>
+      <img class="large-viewer-photo" id="large-chat-photo" alt="Chat photo">
+      <button type="button" class="icon-button action-icon photo-viewer-remove" id="remove-chat-photo" aria-label="Remove photo" title="Remove photo" hidden>
+        <svg aria-hidden="true"><use href="#trash-icon"/></svg>
+      </button>
+    </div>
+  </dialog>
+
+  <button type="button" class="icon-button action-icon" id="back-to-top" aria-label="Back to top" title="Back to top">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
+  </button>
+
+  <nav class="bottom-nav" aria-label="Main navigation">
+    <a href="#home">Home</a>
+    <button type="button" data-new-chat id="nav-chat">Chat</button>
+    <a href="#events"><span class="events-nav-label">Events<span id="upcoming-event-badge" aria-hidden="true" hidden></span></span></a>
+    <button type="button" id="open-more" aria-label="More" aria-haspopup="dialog" aria-controls="more-sheet">
+      <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <path d="M4 6h16M4 12h16M4 18h16"/>
+      </svg>
+    </button>
+  </nav>
+
+  <dialog id="achievement-reactions" aria-label="Achievement reactions">
+    <div id="achievement-reaction-options"></div>
+    <p id="reaction-save-status" role="status"></p>
+  </dialog>
+
+  <dialog id="more-sheet" aria-label="More">
+    <nav class="more-links" aria-label="More navigation">
+      <a href="#account">Account</a>
+      <a href="#stats">Stats</a>
+      <a id="resources-nav-link" href="#resources">Resources</a>
+      <a href="#whats-new">Change Log</a>
+      <a href="#donate">Donate</a>
+      <a href="#owner-operations" id="owner-operations-nav" hidden>Owner Operations</a>
+    </nav>
+  </dialog>
+
+  <dialog id="outcome-picker" aria-labelledby="picker-title">
+    <div class="picker-heading">
+      <button type="button" class="icon-button chat-form-icon record-memo-icon" id="voice-from-progress" aria-haspopup="dialog" aria-label="Record a voice memo" title="Record a voice memo">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5.25"/></svg>
+      </button>
+      <h2 id="picker-title">How far did the chat go?</h2>
+      <button class="icon-button action-icon" type="button" id="close-picker" aria-label="Cancel" title="Cancel">
+        <svg aria-hidden="true"><use href="#cross-mark-icon"/></svg>
+      </button>
+    </div>
+    <div id="outcome-options"></div>
+  </dialog>
+  <dialog id="voice-memo" aria-labelledby="voice-memo-title">
+    <h2 id="voice-memo-title">Voice memo</h2>
+    <p id="voice-memo-status" role="status"></p>
+    <button type="button" class="button outline" id="voice-memo-countdown" aria-label="Start recording now" hidden>Get ready · <span id="voice-memo-countdown-seconds" aria-hidden="true">3</span></button>
+    <p id="voice-memo-clock" hidden><span aria-hidden="true"></span><time id="voice-memo-elapsed">0:00</time> / <time id="voice-memo-limit"></time></p>
+    <ul id="voice-memo-fields" hidden>
+      <li>Name?</li>
+      <li>Progress?</li>
+      <li>Notes?</li>
+      <li>Location?</li>
+      <li>When?</li>
+      <li>Chat Length?</li>
+      <li>Church?</li>
+    </ul>
+    <div class="form-actions voice-memo-actions">
+      <button type="button" class="button" id="cancel-voice-memo" autofocus>Cancel</button>
+      <button type="button" class="button primary" id="install-voice-memo" hidden>Download</button>
+      <button type="button" class="button primary" id="finish-voice-memo" hidden>Done</button>
+    </div>
+  </dialog>
+  <dialog id="partner-picker" aria-labelledby="partner-picker-title" autofocus>
+    <h2 id="partner-picker-title">Witnesser(s)</h2>
+    <div class="fields">
+      <label>Search witnesses <input type="search" id="partner-search" autocomplete="off"></label>
+      <div id="partner-roster" role="group" aria-label="Available witnesses"></div>
+    </div>
+    <button type="button" class="button outline" id="open-guest-witness" aria-controls="guest-witness-form" aria-expanded="false">+ Guest</button>
+    <form id="guest-witness-form" hidden>
+      <div class="fields"><label>Guest name <input name="guestName" maxlength="60" autocomplete="off"></label></div>
+      <div id="recent-guest-witnesses" class="form-actions" role="group" aria-label="Recent guest witnesses" hidden></div>
+      <label id="show-hidden-guests-label" class="guest-visibility-option" hidden><input type="checkbox" id="show-hidden-guests"> Show hidden guests</label>
+      <ul class="field-errors" aria-live="polite"></ul>
+    </form>
+    <div class="form-actions">
+      <button type="submit" form="guest-witness-form" class="button primary" id="confirm-partners">Done</button>
+      <button type="button" class="button outline" id="cancel-partners">Cancel</button>
+    </div>
+  </dialog>
+  <dialog id="guest-visibility-dialog" aria-labelledby="guest-visibility-title">
+    <h2 id="guest-visibility-title"></h2>
+    <p id="guest-visibility-status" role="status"></p>
+    <div class="form-actions">
+      <button type="button" class="button primary" id="change-guest-visibility"></button>
+      <button type="button" class="button outline" data-close-account-dialog>Cancel</button>
+    </div>
+  </dialog>
+  <dialog id="date-time-picker" aria-labelledby="date-time-title">
+    <h2 id="date-time-title" class="visually-hidden">Date and time</h2>
+    <form id="date-time-form">
+      <div class="date-range-presets" id="date-range-presets" role="group" aria-label="Quick date ranges" hidden>
+        <button class="button outline" type="button" data-months="1">Last month</button>
+        <button class="button outline" type="button" data-months="6">Last 6 months</button>
+        <button class="button outline" type="button" data-months="12">Last year</button>
+        <button class="button outline" type="button" data-months="24">Last 2 years</button>
+        <button class="button outline" type="button" data-months="0">All dates</button>
+      </div>
+      <div class="fields">
+        <fieldset class="field-group">
+          <legend class="visually-hidden">Date</legend>
+          <div class="calendar-controls">
+            <button type="button" class="button outline" id="previous-picker-month" aria-label="Previous month">‹</button>
+            <button type="button" id="date-picker-month" class="calendar-month" aria-live="polite"></button>
+            <button type="button" class="button outline" id="next-picker-month" aria-label="Next month">›</button>
+          </div>
+          <div class="calendar-weekdays" aria-hidden="true">
+            <span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span>
+          </div>
+          <div id="date-picker-days"></div>
+          <p id="event-range-hint" class="original-chat-time" hidden>Choose a day, then select a later day to set a range.</p>
+        </fieldset>
+        <fieldset id="date-picker-time-fields" class="field-group">
+          <legend class="visually-hidden">Time</legend>
+          <div class="time-controls">
+            <select id="chat-hour" aria-label="Hour"></select>
+            <select id="chat-minute" aria-label="Minute">
+              <option>00</option><option>15</option><option>30</option><option>45</option>
+            </select>
+            <button class="button outline" type="button" id="chat-period"></button>
+          </div>
+          <p id="original-chat-time" class="original-chat-time" hidden></p>
+        </fieldset>
+      </div>
+      <div class="form-actions">
+        <button class="button primary" type="submit">Done</button>
+        <button class="button outline" type="button" id="cancel-date-time">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="calendar-day-picker" aria-labelledby="calendar-day-title">
+    <div class="picker-heading">
+      <div>
+        <p class="calendar-day-caption" id="calendar-day-caption">Your witnessing log</p>
+        <h2 id="calendar-day-title"></h2>
+        <p class="calendar-day-total" id="calendar-day-total"></p>
+      </div>
+      <button type="button" class="icon-button" id="close-calendar-day" aria-label="Close chat details">
+        <span aria-hidden="true">×</span>
+      </button>
+    </div>
+    <div id="calendar-day-chats"></div>
+  </dialog>
+  <dialog id="event-calendar-export" aria-labelledby="event-calendar-export-title">
+    <h2 id="event-calendar-export-title">Add to calendar</h2>
+    <p id="event-calendar-export-status" role="status"></p>
+    <div id="event-calendar-export-options">
+      <p class="empty">Saves a copy and changes do not sync.</p>
+      <div class="form-actions">
+        <a class="button outline" download="gowitness-event.ics">Apple Calendar (.ics)</a>
+        <a class="button outline" id="event-calendar-google" target="_blank" rel="noopener noreferrer">Google Calendar</a>
+        <a class="button outline" download="gowitness-event.ics">Outlook or other (.ics)</a>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="event-picker" aria-labelledby="event-form-title">
+    <h2 id="event-form-title" tabindex="-1">Create an event</h2>
+    <form id="event-form">
+      <div class="fields">
+        <div class="event-name-field">
+          <label>Event name <input id="event-title-input" name="title" required enterkeyhint="next"></label>
+          <div class="chat-field-options recent-event-options" id="event-title-options" role="group" aria-label="Recent event names" hidden></div>
+        </div>
+        <div class="date-time-field event-schedule-field">
+          <span id="event-date-time-label">Date and time</span>
+          <button class="button outline" type="button" id="edit-event-date-time" aria-haspopup="dialog" aria-labelledby="event-date-time-label event-date-time-value">
+            <span id="event-date-time-value"></span>
+          </button>
+          <button class="button outline action-icon" type="button" id="cycle-event-status">
+            <svg aria-hidden="true"><use href="#tentative-event-icon"/></svg>
+          </button>
+          <input name="status" type="hidden" value="Tentative">
+          <input name="start" type="hidden">
+          <input name="endDate" type="hidden">
+        </div>
+        <div class="event-location-field event-location-with-audience">
+          <button type="button" class="inline-edit-action" id="copy-event-location" aria-label="Location. Copy location" title="Copy location">Location</button>
+          <label class="visually-hidden" for="event-location-input">Location</label>
+          <input id="event-location-input" name="location" enterkeyhint="next">
+          <button type="button" class="button outline action-icon" id="event-audience-trigger" aria-label="Invited teams" title="Invited teams" aria-haspopup="dialog" aria-controls="event-audience">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="3"/><path d="M3 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m2-6a4 4 0 0 1 4 4v2M16 4a3 3 0 0 1 0 6"/></svg>
+          </button>
+          <div class="chat-field-options recent-event-options" id="event-location-options" role="group" aria-label="Recent event locations" hidden></div>
+        </div>
+        <div class="event-location-field">
+          <div class="chat-inline-field event-address-input-row">
+            <button type="button" class="inline-edit-action" id="copy-event-address" aria-label="Address. Copy address" title="Copy address">Address</button>
+            <label class="visually-hidden" for="event-address-input">Address</label>
+            <input id="event-address-input" name="address" autocomplete="off" enterkeyhint="next">
+          </div>
+          <div class="chat-field-options recent-event-options" id="event-address-options" role="group" aria-label="Recent event addresses" hidden></div>
+        </div>
+        <textarea name="description" rows="1" aria-label="Description" placeholder="Description" class="auto-grow"></textarea>
+        <textarea name="instructions" rows="1" aria-label="Instructions" placeholder="Instructions" class="auto-grow"></textarea>
+      </div>
+      <div aria-live="polite"><ul class="field-errors"></ul></div>
+      <p id="event-form-status" role="status"></p>
+      <div class="form-actions">
+        <button class="button primary" type="submit" id="submit-event">
+          <span id="create-event-label">Create event</span>
+          <svg id="save-event-icon" aria-hidden="true" hidden><use href="#save-icon"/></svg>
+        </button>
+        <button class="button outline" type="button" id="cancel-event-form">Cancel</button>
+        <button type="button" class="icon-button action-icon team-removal-action" id="open-event-deletion" aria-label="Cancel event" title="Cancel event" aria-haspopup="dialog" hidden>
+          <svg aria-hidden="true"><use href="#trash-icon"/></svg>
+        </button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="home-announcement-editor" aria-labelledby="home-announcement-title">
+    <h2 id="home-announcement-title">New banner</h2>
+    <form id="home-announcement-form">
+      <div class="fields">
+        <label>Message <textarea name="message" rows="3" maxlength="300" required></textarea></label>
+        <label>Audience <select name="audience" required></select></label>
+        <label>Style <select name="style">
+          <option value="info">Informational</option>
+          <option value="encouragement">Encouragement</option>
+          <option value="notice">Important notice</option>
+        </select></label>
+        <label>Start (optional) <input name="startsAt" type="datetime-local"></label>
+        <label>Expiration (optional) <input name="expiresAt" type="datetime-local"></label>
+        <label>Link to (optional) <select name="linkPage"></select></label>
+        <label id="home-announcement-url" hidden>Web address <input name="link" type="url" disabled></label>
+        <label id="home-announcement-section" hidden>Section <select name="linkSection" disabled></select></label>
+        <label class="team-sample-option"><input type="checkbox" name="dismissible" checked> Let users dismiss the banner</label>
+      </div>
+      <div aria-live="polite"><ul class="field-errors"></ul></div>
+      <p id="home-announcement-status" role="status"></p>
+      <div id="home-announcement-preview" hidden></div>
+      <div class="form-actions">
+        <button type="button" class="button outline" id="preview-home-announcement">Preview</button>
+        <button class="button primary" type="submit" id="save-home-announcement">Publish</button>
+        <button class="button outline" type="button" data-close-account-dialog>Cancel</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="home-announcement-delete" aria-labelledby="home-announcement-delete-title">
+    <h2 id="home-announcement-delete-title">Delete banner?</h2>
+    <p id="home-announcement-delete-message"></p>
+    <div class="form-actions">
+      <button type="button" class="button outline" data-close-account-dialog>Cancel</button>
+      <button type="button" class="button outline team-removal-action" id="confirm-home-announcement-delete">Delete banner</button>
+    </div>
+    <p id="home-announcement-delete-status" role="status"></p>
+  </dialog>
+  <dialog id="event-deletion" aria-labelledby="event-deletion-title" aria-describedby="event-deletion-description">
+    <h2 id="event-deletion-title">Cancel event?</h2>
+    <p id="event-deletion-description"></p>
+    <form id="event-deletion-form">
+      <div class="fields">
+        <label>Type cancel to confirm
+          <input id="event-deletion-confirmation" autocomplete="off" autocapitalize="off" spellcheck="false">
+        </label>
+      </div>
+      <p id="event-deletion-status" role="status"></p>
+      <div class="form-actions">
+        <button type="button" class="button outline" data-close-account-dialog>Keep event</button>
+        <button type="submit" class="button outline team-removal-action" disabled>Cancel event</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="event-audience" aria-labelledby="event-audience-title">
+    <h2 id="event-audience-title">Invited teams</h2>
+    <fieldset id="event-audience-teams">
+      <legend class="visually-hidden">Choose invited teams</legend>
+    </fieldset>
+    <form method="dialog" class="form-actions"><button class="button primary">Done</button></form>
+  </dialog>
+  <dialog id="venmo-monthly-help" aria-labelledby="venmo-monthly-help-title">
+    <h2 id="venmo-monthly-help-title">Set up a monthly Venmo gift</h2>
+    <ol>
+      <li>Open Venmo and tap <strong>Pay/Request</strong>.</li>
+      <li>Find <strong>@wisda</strong> and enter the amount you’d like to give each month.</li>
+      <li>Tap <strong>Schedule</strong> and choose a monthly frequency.</li>
+      <li>Choose when the payments should end, or select <strong>No End Date</strong>.</li>
+      <li>Save the schedule and tap <strong>Pay</strong>.</li>
+      <li>Review the recipient, amount, schedule, and payment method, then tap <strong>Schedule Payment</strong> to confirm.</li>
+    </ol>
+    <p>Manage the gift in Venmo under <strong>Me</strong>, then <strong>Transactions</strong>, then <strong>Scheduled</strong>.</p>
+    <p><a href="https://help.venmo.com/cs/articles/schedule-send-payments-vhel357">Venmo’s scheduled payment help</a></p>
+    <form method="dialog" class="form-actions"><button class="button outline">Done</button></form>
+  </dialog>
+  <dialog id="event-directions" aria-label="Open directions">
+    <button type="button" class="inline-edit-action" id="event-directions-address" title="Copy address"></button>
+    <div class="fields" id="event-directions-options"></div>
+  </dialog>
+  <p id="announcement" class="visually-hidden" role="status"></p>
+  <div id="achievement-confetti" aria-hidden="true" hidden></div>
+  <button id="account-toast" type="button" hidden></button>
+</body>
+</html>
