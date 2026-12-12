@@ -1392,7 +1392,7 @@ if (stagingChatSave) {
     const payload = Object.fromEntries(new FormData(stagingChatEditForm));
     event.submitter.disabled = true;
     try {
-      const response = await fetch('/staging-chat-edit', {
+      const response = await fetch('./staging-chat-edit', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...payload, id, version }), signal: AbortSignal.timeout(10_000),
       });
@@ -1434,7 +1434,7 @@ async function loadStagingChatFeed() {
   status.textContent = 'Loading staging chats…';
   refreshStagingFeed.disabled = true;
   try {
-    const response = await fetch('/staging-chat-feed', {
+    const response = await fetch('./staging-chat-feed', {
       method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(10_000),
     });
@@ -1447,7 +1447,7 @@ async function loadStagingChatFeed() {
       return;
     }
     const data = await response.json();
-    const { mapTrackingAppFeed } = await import('/tracking-app-chats.mjs');
+    const { mapTrackingAppFeed } = await import('./tracking-app-chats.mjs');
     stagingFeedChats = mapTrackingAppFeed(data, defaultGoWitnessTeam.id);
     const selected = stagingFeedTeam.value;
     stagingFeedTeam.replaceChildren(
@@ -1745,7 +1745,7 @@ async function loadHostedChatHistory() {
   refreshStagingFeed.disabled = true;
   try {
     const [{ mapTrackingAppChats }, { chats, users, teams, reactions }] = await Promise.all([
-      import('/tracking-app-chats.mjs'),
+      import('./tracking-app-chats.mjs'),
       hostedTrackingClient.loadHistory(AbortSignal.any([request.signal, AbortSignal.timeout(15_000)])),
     ]);
     if (hostedHistoryRequest !== request) return;
@@ -1819,7 +1819,7 @@ async function initializeHostedTrackingHistory() {
   const signIn = byId('hosted-stage-sign-in');
   const signOut = byId('hosted-stage-sign-out');
   const status = byId('hosted-stage-account-status');
-  const { createHostedTrackingApp, createHostedRsvpQueue } = await import('/tracking-app-hosted.mjs');
+  const { createHostedTrackingApp, createHostedRsvpQueue } = await import('./tracking-app-hosted.mjs');
   hostedRsvpQueue = createHostedRsvpQueue(localStorage);
   hostedTrackingClient = createHostedTrackingApp(window.goWitnessStagingPublicKey, sessionStorage, () => {
     clearHostedHistory();
@@ -8181,7 +8181,7 @@ function showVoiceRecording(session) {
 
 async function startLocalVoiceRecording(session) {
   try {
-    const { recordVoiceLocally } = await import('/voice-transcription.js');
+    const { recordVoiceLocally } = await import('./voice-transcription.js');
     if (!voiceSessionActive(session)) return;
     const recording = await recordVoiceLocally(() => failVoiceMemo(session, 'Recording interrupted'));
     if (!voiceSessionActive(session) || session.phase !== 'starting') {
@@ -9034,7 +9034,7 @@ if (stagingChatSave) {
     button.disabled = true;
     status.textContent = 'Signing in to staging…';
     try {
-      const response = await fetch('/staging-chat-sign-in', {
+      const response = await fetch('./staging-chat-sign-in', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ password: password.value }), signal: AbortSignal.timeout(10_000),
       });
@@ -9105,7 +9105,7 @@ async function retryChatSync() {
         const { id, occurredAt, outcome, person, location, notes, church, hearers, professions } = chat;
         const witnessKeys = partnerNames(chat.partners).filter((name) => stagingWitnesses.has(name))
           .map((name) => sampleAccountIds.get(name));
-        const response = await fetch('/staging-chat-save', {
+      const response = await fetch('./staging-chat-save', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id, occurredAt, outcome, person, location, notes, church, hearers, professions, witnessKeys }),
           signal: AbortSignal.timeout(10_000),
@@ -9124,7 +9124,7 @@ async function retryChatSync() {
         acknowledged.set(id, chat.pendingSync);
       }
     } else {
-      const response = await fetch('/', { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(10_000) });
+      const response = await fetch('./', { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(10_000) });
       if (!response.ok) throw new Error('Preview is unavailable.');
       for (const { id, pendingSync } of pending) acknowledged.set(id, pendingSync);
     }
@@ -10132,7 +10132,7 @@ if (showTrackingAppPreview) {
   const status = byId('tracking-app-preview-status');
   status.hidden = false;
   status.textContent = 'Loading fictional Tracking-App chats…';
-  Promise.all([import('/tracking-app-chats.mjs'), import('/tracking-app-fixture.mjs')])
+  Promise.all([import('./tracking-app-chats.mjs'), import('./tracking-app-fixture.mjs')])
     .then(([{ mapTrackingAppChats }, { chats, users }]) => {
       trackingAppPreviewChats = mapTrackingAppChats(chats, users, defaultGoWitnessTeam.id);
       status.textContent = 'Tracking-App preview · Fictional chats';
@@ -10144,7 +10144,7 @@ if (showTrackingAppPreview) {
 }
 void retryChatSync();
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/offline.js').catch(() => {
+  navigator.serviceWorker.register('./offline.js').catch(() => {
     console.warn('The GoWitness offline preview could not be cached.');
   });
 }
