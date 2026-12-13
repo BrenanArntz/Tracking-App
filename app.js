@@ -99,7 +99,8 @@ let selectedStatsScope = 'all-teams';
 let selectedStatsMetric = 'chats';
 let selectedStatsInterval = 'day';
 let eventsView = 'list';
-let showCompletedEvents = false;
+const pendingEventRsvpsKey = 'evangelism_pending_event_rsvps';
+let eventRsvpSyncPromise = null;
 let eventCalendarMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 let eventCalendarDate = new Date().toISOString().slice(0, 10);
 let witnessTeamFilter = 'all-teams';
@@ -267,6 +268,7 @@ function bindWitnessDisclosure(toggleId, contentId, period) {
 }
 bindWitnessDisclosure('witnesses-today-toggle', 'witnesses-today-content', 'today');
 bindWitnessDisclosure('witnesses-yesterday-toggle', 'witnesses-yesterday-content', 'yesterday');
+document.getElementById('home-new-chat')?.addEventListener('click', openChatProgressPicker);
 
 document.querySelectorAll('[data-witness-filter]').forEach(button => {
   button.addEventListener('click', () => {
@@ -521,13 +523,18 @@ async function loadEventsFromSupabase() {
     const groupTimezone = await getEffectiveGroupTimezone();
     const { data: eventsData, error: eventsError } = await supabase
       .from('events')
-      .select('*, groups!group_id(name)')
+      // Stay within the columns granted for event browsing in tracking-app-dev.
+      .select('id, group_id, title, event_datetime, event_timezone, status, location, description')
       .eq('group_id', groupId);
 
     if (eventsError || !eventsData) {
       console.warn('Supabase events query failed:', eventsError ? eventsError.message : 'No data returned.');
+      const loadStatus = document.getElementById('event-load-status');
+      if (loadStatus) loadStatus.textContent = 'Events could not be loaded. Check your connection and try again.';
       return getStoredArray('evangelism_events');
     }
+    const loadStatus = document.getElementById('event-load-status');
+    if (loadStatus) loadStatus.textContent = '';
 
     const eventIds = eventsData.map(e => String(e.id));
     let rsvpsByEvent = {};
@@ -548,9 +555,17 @@ async function loadEventsFromSupabase() {
       }
     }
 
+    readPendingEventRsvps()
+      .filter(rsvp => String(rsvp.userId) === String(currentUser?.authUserId)
+        && eventIds.includes(String(rsvp.eventId)))
+      .forEach(rsvp => {
+        if (!rsvpsByEvent[rsvp.eventId]) rsvpsByEvent[rsvp.eventId] = {};
+        rsvpsByEvent[rsvp.eventId][rsvp.userId] = rsvp.response;
+      });
+
     const mapped = eventsData.map(event => ({
       id: String(event.id),
-      groupName: event.groups && event.groups.name ? event.groups.name : getEffectiveGroupName(),
+      groupName: getEffectiveGroupName(),
       title: event.title,
       datetime: event.event_datetime,
       timezone: event.event_timezone || groupTimezone,
@@ -564,9 +579,105 @@ async function loadEventsFromSupabase() {
     return mapped;
   } catch (error) {
     console.warn('Unable to load events from Supabase, using localStorage fallback.', error);
+    const loadStatus = document.getElementById('event-load-status');
+    if (loadStatus) loadStatus.textContent = 'Events could not be loaded. Check your connection and try again.';
     return getStoredArray('evangelism_events');
   }
 }
+
+function readPendingEventRsvps() {
+  try {
+    const pending = JSON.parse(localStorage.getItem(pendingEventRsvpsKey) || '[]');
+    return Array.isArray(pending) ? pending : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePendingEventRsvps(pending) {
+  localStorage.setItem(pendingEventRsvpsKey, JSON.stringify(pending));
+}
+
+function queueEventRsvp(eventId, userId, response) {
+  const pending = readPendingEventRsvps();
+  const updatedAt = Date.now();
+  const next = pending.filter(item => !(String(item.eventId) === String(eventId)
+    && String(item.userId) === String(userId)));
+  next.push({ eventId: String(eventId), userId: String(userId), response, updatedAt });
+  savePendingEventRsvps(next);
+}
+
+async function syncPendingEventRsvps() {
+  if (eventRsvpSyncPromise) return eventRsvpSyncPromise;
+  eventRsvpSyncPromise = (async () => {
+    const userId = currentUser?.authUserId;
+    if (!userId) return false;
+    let pending = readPendingEventRsvps().filter(item => String(item.userId) === String(userId));
+    if (!pending.length) {
+      const status = document.getElementById('event-rsvp-status');
+      if (status) status.textContent = '';
+      return false;
+    }
+
+    const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
+    if (!supabase || navigator.onLine === false) {
+      const status = document.getElementById('event-rsvp-status');
+      if (status) status.textContent = 'RSVP queued. It will retry when the connection returns.';
+      return false;
+    }
+
+    const status = document.getElementById('event-rsvp-status');
+    try {
+      while (pending.length) {
+        const item = pending[0];
+        const latest = readPendingEventRsvps().find(candidate => (
+          String(candidate.eventId) === String(item.eventId)
+          && String(candidate.userId) === String(item.userId)
+        ));
+        if (!latest) {
+          pending = readPendingEventRsvps().filter(candidate => String(candidate.userId) === String(userId));
+          continue;
+        }
+
+        const { error } = await supabase.rpc('gowitness_event_rsvp', {
+          p_event_id: latest.eventId,
+          p_response: latest.response
+        });
+        if (error) throw error;
+
+        const remaining = readPendingEventRsvps().filter(candidate => !(
+          String(candidate.eventId) === String(latest.eventId)
+          && String(candidate.userId) === String(latest.userId)
+          && candidate.updatedAt === latest.updatedAt
+          && candidate.response === latest.response
+        ));
+        savePendingEventRsvps(remaining);
+        pending = remaining.filter(candidate => String(candidate.userId) === String(userId));
+      }
+
+      if (status) status.textContent = '';
+      return true;
+    } catch (error) {
+      console.warn('Pending RSVP could not sync:', error.message);
+      if (status) status.textContent = 'RSVP queued. It will retry automatically.';
+      return false;
+    }
+  })().finally(() => {
+    eventRsvpSyncPromise = null;
+  });
+  return eventRsvpSyncPromise;
+}
+
+window.addEventListener('online', () => {
+  void syncPendingEventRsvps().then(synced => {
+    if (synced) void renderCalendar();
+  });
+});
+window.setInterval(() => {
+  void syncPendingEventRsvps().then(synced => {
+    if (synced) void renderCalendar();
+  });
+}, 30000);
 
 async function loadResourcesFromSupabase() {
   const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
@@ -656,11 +767,7 @@ async function getEffectiveGroupIdAsync() {
   const targetGroupName = getEffectiveGroupName();
   if (!targetGroupName) return 'system';
 
-  // Check local cache first
   const cachedGroupIds = JSON.parse(localStorage.getItem('evangelism_group_ids') || '{}');
-  if (cachedGroupIds[targetGroupName]) {
-    return cachedGroupIds[targetGroupName];
-  }
 
   const builtInGroupIdMap = {
     'System': 'system'
@@ -689,6 +796,10 @@ async function getEffectiveGroupIdAsync() {
     } catch (err) {
       console.warn('Could not resolve group ID from Supabase:', err.message);
     }
+  }
+
+  if (cachedGroupIds[targetGroupName]) {
+    return cachedGroupIds[targetGroupName];
   }
 
   return slugifyGroupName(targetGroupName);
@@ -1316,6 +1427,8 @@ async function setActiveGroupContext(groupName) {
   void renderTeamAchievements();
   await renderLogs();
   await renderCalendar();
+  const pendingRsvpsSynced = await syncPendingEventRsvps();
+  if (pendingRsvpsSynced) await renderCalendar();
   await renderResources();
   await renderTeam();
   renderSuperAdminPanel();
@@ -1327,6 +1440,9 @@ const dashboardScreen = document.getElementById('dashboard-screen');
 const loginForm = document.getElementById('login-form');
 const logoutBtn = document.getElementById('logout-btn');
 const staySignedInCheckbox = document.getElementById('stay-signed-in');
+const rememberedLoginEmailKey = 'evangelism_last_login_email';
+const loginEmailInput = document.getElementById('email');
+loginEmailInput.value = localStorage.getItem(rememberedLoginEmailKey) || loginEmailInput.value;
 const userDisplayName = document.getElementById('user-display-name');
 const roleBadge = document.getElementById('role-badge');
 const groupBadge = document.getElementById('group-badge');
@@ -1461,8 +1577,9 @@ document.getElementById('forgot-password-button').addEventListener('click', asyn
 
 loginForm.addEventListener('submit', async (e) => {
   e.preventDefault();
-  const email = document.getElementById('email').value.trim();
+  const email = loginEmailInput.value.trim();
   const password = document.getElementById('password').value;
+  if (email) localStorage.setItem(rememberedLoginEmailKey, email);
 
   const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
 
@@ -1573,7 +1690,7 @@ logoutBtn.addEventListener('click', async () => {
 });
 
 async function restoreSavedSession() {
-  if (hasPasswordSetupLink() || localStorage.getItem(STAY_SIGNED_IN_KEY) !== 'true') return;
+  if (hasPasswordSetupLink()) return;
 
   const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
   if (!supabase || !window.getCurrentAuthUser) return;
@@ -1661,6 +1778,7 @@ async function showDashboard() {
   const team = await loadTeamDataFromSupabase();
 
   userDisplayName.textContent = currentUser.name;
+  document.getElementById('home-welcome-subtitle').textContent = `Welcome back, ${currentUser.name}`;
   roleBadge.textContent = currentUser.role.replace('_', ' ');
   groupBadge.textContent = currentUser.role === 'super_admin'
     ? `${effectiveGroup || 'System'} (Admin View)`
@@ -1711,6 +1829,8 @@ async function showDashboard() {
   renderEvangelistCheckboxes();
   await renderLogs();
   await renderCalendar();
+  const pendingRsvpsSynced = await syncPendingEventRsvps();
+  if (pendingRsvpsSynced) await renderCalendar();
   await renderResources();
   await renderTeam(null, team);
   await renderWitnessesToday();
@@ -1812,6 +1932,7 @@ function switchTab(tabId) {
 
   if (activeBtn) activeBtn.classList.add('active');
   if (activeContent) activeContent.classList.add('active');
+  window.scrollTo({ top: 0, behavior: 'instant' });
   if (tabId === 'tab-account') renderAccountTab();
 }
 
@@ -2014,7 +2135,7 @@ function renderAccountTab() {
     }
   };
 
-  applyPrototypeTheme(localStorage.getItem('evangelism_theme') || 'prototype');
+  applyPrototypeTheme(localStorage.getItem('evangelism_theme') || 'source');
 
   const toggleTheme = () => {
     const isSource = document.documentElement.dataset.theme === 'source';
@@ -2968,6 +3089,44 @@ function getMapsUrl(location) {
     : `https://www.google.com/maps/search/?api=1&query=${query}`;
 }
 
+function displayEventLocation(location) {
+  const coordinates = /^([+-]?\d{1,3}(?:\.\d+)?)\s*,\s*([+-]?\d{1,3}(?:\.\d+)?)$/.exec(location.trim());
+  if (!coordinates) return location;
+  const latitude = Number(coordinates[1]);
+  const longitude = Number(coordinates[2]);
+  if (Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return location;
+  const degrees = (value, positive, negative) => `${Math.abs(value).toFixed(3)}° ${value < 0 ? negative : positive}`;
+  return `${degrees(latitude, 'N', 'S')}, ${degrees(longitude, 'E', 'W')}`;
+}
+
+async function copyEventLocation(location, button) {
+  if (!location) return;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(location);
+    } else {
+      const temporaryField = document.createElement('textarea');
+      temporaryField.value = location;
+      temporaryField.setAttribute('readonly', '');
+      temporaryField.style.position = 'fixed';
+      temporaryField.style.opacity = '0';
+      document.body.appendChild(temporaryField);
+      temporaryField.select();
+      const copied = document.execCommand('copy');
+      temporaryField.remove();
+      if (!copied) throw new Error('Clipboard copy was not available.');
+    }
+    button.title = 'Location copied';
+    button.setAttribute('aria-label', 'Location copied');
+    window.setTimeout(() => {
+      button.title = 'Copy full location';
+      button.setAttribute('aria-label', 'Copy full location');
+    }, 1600);
+  } catch (error) {
+    console.warn('Unable to copy event location:', error);
+  }
+}
+
 document.getElementById('event-form').addEventListener('submit', async (e) => {
   e.preventDefault();
 
@@ -3071,29 +3230,36 @@ async function renderCalendar() {
   const viewButton = document.getElementById('cycle-event-view');
   const isCalendarView = eventsView === 'calendar';
   if (eventCalendar) eventCalendar.hidden = !isCalendarView;
-  if (viewButton) viewButton.textContent = isCalendarView ? 'List view' : 'Calendar view';
+  if (viewButton) {
+    const nextViewLabel = isCalendarView ? 'List view' : 'Calendar view';
+    viewButton.setAttribute('aria-label', `Switch to ${nextViewLabel.toLowerCase()}`);
+    viewButton.title = nextViewLabel;
+    const label = viewButton.querySelector('.sr-only');
+    if (label) label.textContent = nextViewLabel;
+    const iconPath = viewButton.querySelector('svg path');
+    if (iconPath) iconPath.setAttribute('d', isCalendarView
+      ? 'M8 3v3m8-3v3M4 9h16M5 5h14a1 1 0 0 1 1 1v14H4V6a1 1 0 0 1 1-1Z'
+      : 'M4 7h16M4 12h16M4 17h16M2 7h.01M2 12h.01M2 17h.01');
+  }
   if (isCalendarView) renderEventCalendarCopy(groupEvents);
 
   const upcomingEvents = isCalendarView
     ? groupEvents.filter(evt => evt.datetime && formatDateForTimezone(new Date(evt.datetime), evt.timezone || groupTimezone) === eventCalendarDate)
-    : (showCompletedEvents ? groupEvents : groupEvents.filter(evt => {
+    : groupEvents.filter(evt => {
       const eventTimezone = evt.timezone || groupTimezone;
       const eventDateKey = evt.datetime
         ? formatDateForTimezone(new Date(evt.datetime), eventTimezone)
         : '';
       return eventDateKey >= todayKey;
-    }));
+    });
 
-  const completedToggle = document.getElementById('show-completed-events');
   const eventsHeading = document.getElementById('upcoming-events-title');
-  if (completedToggle) completedToggle.hidden = isCalendarView;
   if (eventsHeading) eventsHeading.textContent = isCalendarView
     ? (eventCalendarDate ? `Events on ${eventCalendarDate}` : 'Events')
-    : (showCompletedEvents ? 'All Local Outings' : 'Upcoming Local Outings');
-  if (completedToggle) completedToggle.textContent = showCompletedEvents ? 'Hide completed' : 'Show completed';
+    : 'Upcoming Local Outings';
 
   if (upcomingEvents.length === 0) {
-    list.innerHTML = `<p class="empty-state">${isCalendarView ? 'No events on this day.' : showCompletedEvents ? 'No events recorded for your group.' : 'No upcoming events scheduled for your group.'}</p>`;
+    list.innerHTML = `<p class="empty-state">${isCalendarView ? 'No events on this day.' : 'No upcoming events scheduled for your group.'}</p>`;
     return;
   }
 
@@ -3108,6 +3274,7 @@ async function renderCalendar() {
 
     const currentRsvp = (evt.rsvps && evt.rsvps[currentUser.authUserId]) || '';
     const eventLocation = typeof evt.location === 'string' ? evt.location.trim() : '';
+    const displayedLocation = eventLocation ? displayEventLocation(eventLocation) : 'Location not provided';
     const mapsLink = eventLocation
       ? `<a class="event-navigation-link" href="${escapeHtml(getMapsUrl(eventLocation))}" aria-label="Navigate to ${escapeHtml(eventLocation)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M8 5h11v11"/></svg><span>Navigate</span></a>`
       : '';
@@ -3134,15 +3301,28 @@ async function renderCalendar() {
       : '';
     const isCompleted = Boolean(eventDateKey && eventDateKey < todayKey);
     const statusLabel = isCompleted ? 'Completed' : evt.status;
+    const statusKey = String(statusLabel || '').toLowerCase().replace(/[^a-z]+/g, '-');
+    const statusDescription = statusLabel === 'Tentative'
+      ? 'This outing is planned but not finalized.'
+      : statusLabel === 'Completed'
+        ? 'The scheduled date for this outing has passed.'
+        : 'This outing is scheduled and confirmed.';
+    const statusIcon = statusLabel === 'Tentative'
+      ? '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor" stroke="none"/>'
+      : '<circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/>';
     card.innerHTML = `
       <div class="event-header">
         <span class="event-title">${escapeHtml(evt.title)}</span>
-        <span class="status-badge ${escapeHtml(statusLabel.toLowerCase())}">${escapeHtml(statusLabel)}</span>
+        <button type="button" class="status-badge event-status-indicator ${escapeHtml(statusKey)}" aria-label="Event status: ${escapeHtml(statusLabel)}" aria-expanded="false" title="${escapeHtml(statusLabel)}">
+          <svg viewBox="0 0 24 24" aria-hidden="true">${statusIcon}</svg>
+          <span class="event-status-tooltip" role="tooltip">${escapeHtml(statusDescription)}</span>
+        </button>
       </div>
       <div class="event-meta">
         <span>📅 ${escapeHtml(formattedDate)}</span>
         <div class="event-location-row">
-          <span class="event-location-text">📍 ${escapeHtml(eventLocation || 'Location not provided')}</span>
+          <span class="event-location-text">📍 ${escapeHtml(displayedLocation)}</span>
+          ${eventLocation ? '<button type="button" class="event-copy-location" aria-label="Copy full location" title="Copy full location"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button>' : ''}
           ${mapsLink}
         </div>
       </div>
@@ -3155,9 +3335,9 @@ async function renderCalendar() {
       <div class="rsvp-section">
         <div class="rsvp-title">Your RSVP:</div>
         <div class="rsvp-buttons">
-          <button class="rsvp-btn ${currentRsvp === 'going' ? 'active-going' : ''}" onclick="setRSVP('${escapeHtml(String(evt.id))}', 'going')">Going</button>
-          <button class="rsvp-btn ${currentRsvp === 'maybe' ? 'active-maybe' : ''}" onclick="setRSVP('${escapeHtml(String(evt.id))}', 'maybe')">Maybe</button>
-          <button class="rsvp-btn ${currentRsvp === 'not_going' ? 'active-not_going' : ''}" onclick="setRSVP('${escapeHtml(String(evt.id))}', 'not_going')">Not Going</button>
+          <button type="button" class="rsvp-btn ${currentRsvp === 'going' ? 'active-going' : ''}" aria-label="Going" aria-pressed="${currentRsvp === 'going'}" title="Going" onclick="setRSVP('${escapeHtml(String(evt.id))}', 'going')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg><span class="sr-only">Going</span></button>
+          <button type="button" class="rsvp-btn ${currentRsvp === 'maybe' ? 'active-maybe' : ''}" aria-label="Maybe" aria-pressed="${currentRsvp === 'maybe'}" title="Maybe" onclick="setRSVP('${escapeHtml(String(evt.id))}', 'maybe')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 7.7a3.8 3.8 0 1 1 7 2c-1.2 1.6-3.2 2.2-3.2 4.5" stroke-width="2.4"/><circle cx="12" cy="18.5" r="1.6" fill="currentColor" stroke="none"/></svg><span class="sr-only">Maybe</span></button>
+          <button type="button" class="rsvp-btn ${currentRsvp === 'not_going' ? 'active-not_going' : ''}" aria-label="Not Going" aria-pressed="${currentRsvp === 'not_going'}" title="Not Going" onclick="setRSVP('${escapeHtml(String(evt.id))}', 'not_going')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg><span class="sr-only">Not Going</span></button>
         </div>
         <div class="rsvp-attendees">
           <strong>Going (${goingNames.length}):</strong> ${goingNames.join(', ') || 'None yet'}<br>
@@ -3173,6 +3353,8 @@ async function renderCalendar() {
         </div>
       ` : ''}
     `;
+    const copyLocationButton = card.querySelector('.event-copy-location');
+    copyLocationButton?.addEventListener('click', () => copyEventLocation(eventLocation, copyLocationButton));
     list.appendChild(card);
   });
 }
@@ -3208,12 +3390,21 @@ function renderEventCalendarCopy(events) {
   }
 }
 
+document.addEventListener('click', event => {
+  const target = event.target.closest('.event-status-indicator');
+  document.querySelectorAll('.event-status-indicator.is-tooltip-open').forEach(button => {
+    if (button === target) return;
+    button.classList.remove('is-tooltip-open');
+    button.setAttribute('aria-expanded', 'false');
+  });
+  if (!target) return;
+  const open = target.classList.toggle('is-tooltip-open');
+  target.setAttribute('aria-expanded', String(open));
+  event.stopPropagation();
+});
+
 document.getElementById('cycle-event-view')?.addEventListener('click', () => {
   eventsView = eventsView === 'calendar' ? 'list' : 'calendar';
-  void renderCalendar();
-});
-document.getElementById('show-completed-events')?.addEventListener('click', () => {
-  showCompletedEvents = !showCompletedEvents;
   void renderCalendar();
 });
 document.getElementById('previous-event-month')?.addEventListener('click', () => {
@@ -3277,37 +3468,17 @@ window.downloadEventCalendar = function(eventId) {
 };
 
 window.setRSVP = async function(eventId, status) {
+  if (!currentUser?.authUserId) return;
   const events = JSON.parse(localStorage.getItem('evangelism_events') || '[]');
   const evt = events.find(e => String(e.id) === String(eventId));
   if (evt) {
     if (!evt.rsvps) evt.rsvps = {};
     evt.rsvps[currentUser.authUserId] = status;
     localStorage.setItem('evangelism_events', JSON.stringify(events));
-
-    const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
-    if (supabase && currentUser) {
-      try {
-        const rsvpId = `rsvp_${eventId}_${currentUser.authUserId}`;
-        const { error: rsvpError } = await supabase
-          .from('event_rsvps')
-          .upsert([{
-            id: rsvpId,
-            event_id: String(eventId),
-            user_id: String(currentUser.authUserId),
-            response: status
-          }], { onConflict: 'event_id,user_id' });
-
-        if (rsvpError) {
-          console.warn('Supabase RSVP upsert failed:', rsvpError.message);
-        } else {
-          console.log('RSVP upserted in Supabase:', rsvpId);
-        }
-      } catch (err) {
-        console.warn('Supabase error during RSVP upsert:', err.message);
-      }
-    }
-
+    queueEventRsvp(evt.id, currentUser.authUserId, status);
     await renderCalendar();
+    const synced = await syncPendingEventRsvps();
+    if (synced) await renderCalendar();
   }
 };
 
@@ -5064,7 +5235,7 @@ async function renderWitnessesToday(period = 'today') {
   const startHours = isToday ? 0 : 24;
   const endHours = isToday ? 24 : 48;
   const suffix = isToday ? 'today' : 'yesterday';
-  const title = isToday ? "Today's Chats" : "Yesterday's Chats";
+  const title = isToday ? 'Who witnessed today' : 'Who witnessed yesterday';
   const summary = document.getElementById(`witnesses-${suffix}-summary`);
   const list = document.getElementById(`witnesses-${suffix}-list`);
   summary.textContent = `${title} (Loading...)`;

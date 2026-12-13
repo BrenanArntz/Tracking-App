@@ -1836,6 +1836,682 @@ textarea {
   color: var(--text-primary);
 }
 
+/* Match the GoWitness backup's light palette on Brennan's existing screens. */
+:root[data-theme="source"] body,
+:root[data-theme="source"] html {
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+:root[data-theme="source"] .app-header {
+  background: rgba(255, 255, 255, .94);
+  border-bottom-color: var(--border-subtle);
+  box-shadow: none;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+:root[data-theme="source"] .app-header h1,
+:root[data-theme="source"] .card h2,
+:root[data-theme="source"] .card h3,
+:root[data-theme="source"] .card h4 {
+  color: var(--text-primary);
+}
+:root[data-theme="source"] .app-header h1 {
+  font-size: clamp(1.55rem, 5vw, 2.25rem);
+  line-height: 1.15;
+  letter-spacing: -.04em;
+}
+:root[data-theme="source"] .card,
+:root[data-theme="source"] .modal-content {
+  border-color: var(--border-subtle);
+  border-radius: 14px;
+  box-shadow: 0 2px 8px rgba(19, 40, 32, .04);
+}
+:root[data-theme="source"] .btn,
+:root[data-theme="source"] .btn-action,
+:root[data-theme="source"] .rsvp-btn,
+:root[data-theme="source"] .btn-text,
+:root[data-theme="source"] :is(input, select, textarea) {
+  border-radius: 9px;
+}
+:root[data-theme="source"] .btn {
+  background: var(--primary);
+  color: #fff;
+  box-shadow: none;
+}
+:root[data-theme="source"] .btn:hover,
+:root[data-theme="source"] .btn-action:hover,
+:root[data-theme="source"] .rsvp-btn:hover {
+  transform: none;
+  filter: brightness(.96);
+  box-shadow: none;
+}
+:root[data-theme="source"] .btn:hover {
+  background: var(--primary);
+}
+:root[data-theme="source"] .tab-btn:hover,
+:root[data-theme="source"] .btn-text:hover {
+  transform: none;
+}
+:root[data-theme="source"] .btn.outline,
+:root[data-theme="source"] .btn-action,
+:root[data-theme="source"] .rsvp-btn,
+:root[data-theme="source"] .btn-text {
+  border-color: var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: none;
+}
+:root[data-theme="source"] .tab-bar {
+  border-top-color: var(--border-subtle);
+  background: rgba(255, 255, 255, .96);
+  box-shadow: none;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+:root[data-theme="source"] .tab-btn {
+  border-radius: 9px;
+  color: var(--text-secondary);
+}
+:root[data-theme="source"] .tab-btn.active {
+  border-color: transparent;
+  background: var(--bg-elevated);
+  color: var(--accent-emerald);
+}
+:root[data-theme="source"] .tab-btn[data-tab="tab-tracker"],
+:root[data-theme="source"] .tab-btn[data-tab="tab-tracker"].active {
+  border-radius: 9px;
+  background: var(--accent-emerald);
+  color: #fff;
+}
+:root[data-theme="source"] .badge {
+  border-color: var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+:root[data-theme="source"] .log-toolbar,
+:root[data-theme="source"] .stat-tile,
+:root[data-theme="source"] .stats-rate-row,
+:root[data-theme="source"] .stats-period,
+:root[data-theme="source"] .stats-period-menu,
+:root[data-theme="source"] .more-menu,
+:root[data-theme="source"] .checkbox-chip,
+:root[data-theme="source"] .witnesses-today-filters {
+  border-color: var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  box-shadow: none;
+}
+:root[data-theme="source"] .stat-tile-gospel {
+  border-color: rgba(21, 77, 54, .2);
+  background: rgba(21, 77, 54, .06);
+}
+:root[data-theme="source"] .stat-tile-professed {
+  border-color: rgba(173, 91, 33, .2);
+  background: rgba(173, 91, 33, .06);
+}
+:root[data-theme="source"] .witnesses-today-filter[aria-pressed="true"] {
+  border-color: rgba(21, 77, 54, .22);
+  background: var(--accent-emerald);
+  color: #fff;
+}
+:root[data-theme="source"] .witness-chats-disclosure > summary,
+:root[data-theme="source"] .stats-period-menu button,
+:root[data-theme="source"] .location-suggestion {
+  color: var(--text-primary);
+}
+:root[data-theme="source"] .stats-period-menu button:hover,
+:root[data-theme="source"] .location-suggestion:hover,
+:root[data-theme="source"] .location-suggestion.is-active,
+:root[data-theme="source"] .log-item:hover,
+:root[data-theme="source"] .resource-item:hover,
+:root[data-theme="source"] .event-card:hover {
+  background: var(--bg-elevated);
+  color: var(--accent-emerald);
+}
+:root[data-theme="source"] .tag,
+:root[data-theme="source"] .status-badge,
+:root[data-theme="source"] .progress-value {
+  border-color: var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+:root[data-theme="source"] .tag.logged-by,
+:root[data-theme="source"] .status-badge.tentative {
+  border-color: rgba(173, 91, 33, .25);
+  background: rgba(173, 91, 33, .08);
+  color: var(--accent-amber);
+}
+:root[data-theme="source"] .status-badge.confirmed {
+  border-color: rgba(21, 77, 54, .2);
+  background: rgba(21, 77, 54, .07);
+  color: var(--accent-emerald);
+}
+:root[data-theme="source"] .stats-progress-track,
+:root[data-theme="source"] .log-progress-track {
+  background: var(--border-subtle);
+}
+:root[data-theme="source"] .stats-progress-track span,
+:root[data-theme="source"] .log-progress-track span,
+:root[data-theme="source"] .stats-day-track span {
+  background: var(--accent-emerald);
+}
+:root[data-theme="source"] .stats-day-track {
+  background: var(--border-subtle);
+}
+:root[data-theme="source"] .stats-trend-bars {
+  background: repeating-linear-gradient(
+    to top,
+    transparent 0 29px,
+    rgba(23, 45, 36, .08) 29px 30px
+  );
+}
+:root[data-theme="source"] .stats-trend-bars > span {
+  background: linear-gradient(to top, var(--accent-emerald), #4f9876);
+}
+:root[data-theme="source"] .stats-segments button[aria-pressed="true"] {
+  border-color: rgba(21, 77, 54, .24);
+  background: rgba(21, 77, 54, .08);
+  color: var(--accent-emerald);
+}
+:root[data-theme="source"] .chat-entry-selected-progress {
+  border-color: rgba(21, 77, 54, .2);
+  background: rgba(21, 77, 54, .08);
+  color: var(--accent-emerald);
+}
+:root[data-theme="source"] .chat-entry-selected-progress:hover,
+:root[data-theme="source"] .chat-entry-date-duration button:hover {
+  background: rgba(21, 77, 54, .12);
+}
+:root[data-theme="source"] .btn-load-more {
+  border-color: var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+:root[data-theme="source"] .btn-load-more:hover {
+  border-color: var(--border-active);
+  background: var(--bg-elevated);
+  color: var(--accent-emerald);
+}
+:root[data-theme="source"] input::placeholder,
+:root[data-theme="source"] textarea::placeholder {
+  color: var(--text-muted);
+  opacity: .75;
+}
+:root[data-theme="source"] .stat-value,
+:root[data-theme="source"] .stats-rate-row strong {
+  color: var(--text-primary);
+}
+:root[data-theme="source"] .eyebrow {
+  color: var(--accent-amber);
+}
+:root[data-theme="source"] .witnesses-today-card,
+:root[data-theme="source"] .event-card,
+:root[data-theme="source"] .log-item,
+:root[data-theme="source"] .resource-item,
+:root[data-theme="source"] .feed,
+:root[data-theme="source"] .chat-reaction-picker,
+:root[data-theme="source"] .chat-reaction-btn,
+:root[data-theme="source"] .chat-reaction-voters {
+  border-color: var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: none;
+}
+:root[data-theme="source"] .chat-react-toggle {
+  border-color: var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+:root[data-theme="source"] .chat-reaction-btn.active,
+:root[data-theme="source"] .reaction-button:is(.reacted, [aria-pressed="true"]) {
+  border-color: var(--border-active);
+  background: rgba(21, 77, 54, .08);
+  color: var(--accent-emerald);
+}
+:root[data-theme="source"] .btn-action.delete,
+:root[data-theme="source"] .danger {
+  color: var(--accent-rose);
+}
+:root[data-theme="source"] .btn-action.edit,
+:root[data-theme="source"] .progress-value,
+:root[data-theme="source"] .progress-symbol {
+  color: var(--accent-emerald);
+}
+:root[data-theme="source"] .checkbox-chip.highlighted {
+  border-color: rgba(173, 91, 33, .25);
+  background: rgba(173, 91, 33, .07);
+  color: var(--accent-amber);
+}
+:root[data-theme="source"] .rsvp-btn.active-going {
+  border-color: rgba(21, 77, 54, .26);
+  background: rgba(21, 77, 54, .08);
+  color: var(--accent-emerald);
+}
+:root[data-theme="source"] .rsvp-btn.active-maybe {
+  border-color: rgba(173, 91, 33, .26);
+  background: rgba(173, 91, 33, .08);
+  color: var(--accent-amber);
+}
+:root[data-theme="source"] .rsvp-btn.active-not_going {
+  border-color: rgba(161, 44, 89, .24);
+  background: rgba(161, 44, 89, .07);
+  color: var(--accent-rose);
+}
+:root[data-theme="source"] .resource-info a,
+:root[data-theme="source"] .number-stepper:hover,
+:root[data-theme="source"] .number-stepper:focus-visible {
+  color: var(--accent-emerald);
+}
+:root[data-theme="source"] .modal {
+  background: rgba(18, 39, 32, .45);
+  backdrop-filter: blur(2px);
+}
+:root[data-theme="source"] .modal-content {
+  box-shadow: 0 18px 48px rgba(19, 40, 32, .18);
+}
+:root[data-theme="source"] #chat-progress-picker,
+:root[data-theme="source"] #chat-date-time-picker {
+  box-shadow: 0 18px 48px rgba(19, 40, 32, .18);
+}
+:root[data-theme="source"] #chat-progress-picker::backdrop,
+:root[data-theme="source"] #chat-date-time-picker::backdrop {
+  background: rgba(18, 39, 32, .45);
+}
+:root[data-theme="source"] .chat-progress-option:hover,
+:root[data-theme="source"] .chat-progress-option[aria-pressed="true"] {
+  border-color: rgba(21, 77, 54, .28);
+  background: rgba(21, 77, 54, .08);
+}
+:root[data-theme="source"] .group-tag {
+  border-color: rgba(21, 77, 54, .16);
+  background: rgba(21, 77, 54, .08);
+  color: var(--accent-emerald);
+}
+:root[data-theme="source"] :is(input, select, textarea) {
+  border-color: var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+:root[data-theme="source"] dialog::backdrop {
+  background: rgba(18, 39, 32, .45);
+  backdrop-filter: blur(2px);
+}
+
+:root[data-theme="source"] .btn.primary {
+  color: #fff;
+}
+
+:root[data-theme="source"] input:focus,
+:root[data-theme="source"] textarea:focus {
+  outline: 1px solid var(--accent-emerald);
+  outline-offset: 0;
+  border-color: var(--accent-emerald);
+  box-shadow: none;
+}
+
+:root[data-theme="source"] :focus-visible:not(input):not(textarea) {
+  outline: 2px solid var(--text-secondary);
+  outline-offset: 2px;
+}
+
+/* Bring the app shell and Events page back to the backup's GoWitness look. */
+:root[data-theme="source"] .app-header {
+  min-height: 55px;
+  margin: 0 -14px 16px;
+  padding: calc(8px + env(safe-area-inset-top, 0px)) 16px 8px;
+  border-bottom-color: var(--border-subtle);
+  background: rgba(255, 255, 255, .96);
+  box-shadow: none;
+}
+:root[data-theme="source"] .app-brand {
+  gap: 4px;
+  color: var(--text-primary);
+  text-decoration: none;
+}
+:root[data-theme="source"] .brand-mark {
+  width: 19px;
+  height: 19px;
+  flex: none;
+  fill: none;
+  stroke: var(--accent-emerald);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+:root[data-theme="source"] .app-brand h1 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 1.2rem;
+  font-weight: 800;
+  letter-spacing: -.04em;
+}
+:root[data-theme="source"] .app-brand [hidden] {
+  display: none !important;
+}
+:root[data-theme="source"] .header-actions #logout-btn {
+  min-height: 40px;
+  padding: 6px 11px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: .88rem;
+  font-weight: 650;
+}
+:root[data-theme="source"] .tab-bar {
+  width: min(100%, 720px);
+  justify-content: center;
+  padding: 8px 8px calc(8px + env(safe-area-inset-bottom, 0px));
+  border-top-color: var(--border-subtle);
+  background: rgba(255, 255, 255, .97);
+  box-shadow: none;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+:root[data-theme="source"] .tab-btn {
+  min-width: 0;
+  max-width: 120px;
+  min-height: 48px;
+  margin: 0 3px;
+  padding: 9px 6px;
+  border-color: transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-secondary);
+  box-shadow: none;
+  font-size: .82rem;
+  font-weight: 650;
+}
+:root[data-theme="source"] .tab-btn.active {
+  border-color: transparent;
+  background: var(--bg-elevated);
+  color: var(--accent-emerald);
+  box-shadow: none;
+}
+:root[data-theme="source"] .tab-btn[data-tab="tab-tracker"],
+:root[data-theme="source"] .tab-btn[data-tab="tab-tracker"].active {
+  flex: 1 1 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: .82rem;
+  font-weight: 650;
+}
+:root[data-theme="source"] .menu-toggle {
+  flex: 1 1 0;
+  max-width: 120px;
+  width: auto;
+  min-height: 48px;
+  margin: 0 3px;
+  padding: 12px 20px;
+  border-color: transparent;
+  border-radius: 9px;
+  color: var(--text-secondary);
+}
+:root[data-theme="source"] .menu-toggle span {
+  width: 16px;
+  margin: 0 auto;
+  background: currentColor;
+}
+:root[data-theme="source"] .menu-toggle[aria-expanded="true"] {
+  background: var(--bg-elevated);
+  color: var(--accent-emerald);
+}
+:root[data-theme="source"] .more-menu {
+  right: 8px;
+  bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  min-width: 190px;
+  padding: 6px;
+  border-color: var(--border-subtle);
+  border-radius: 14px;
+  background: var(--bg-surface);
+  box-shadow: 0 12px 32px rgba(19, 40, 32, .18);
+}
+:root[data-theme="source"] .more-menu .tab-btn {
+  min-height: 44px;
+  max-width: none;
+  margin: 0;
+  padding-inline: 12px;
+  justify-content: flex-start;
+  font-size: .9rem;
+}
+
+:root[data-theme="source"] .events-heading {
+  margin-bottom: 18px;
+}
+:root[data-theme="source"] .events-heading h1 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: clamp(1.55rem, 5vw, 2.25rem);
+  line-height: 1.15;
+  letter-spacing: -.04em;
+}
+:root[data-theme="source"] .event-actions {
+  gap: .45rem;
+}
+:root[data-theme="source"] .event-icon-button {
+  display: inline-grid;
+  place-items: center;
+  width: 48px;
+  min-width: 48px;
+  height: 48px;
+  min-height: 48px;
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+:root[data-theme="source"] .event-icon-button svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+:root[data-theme="source"] .event-icon-button.btn.primary {
+  border-color: var(--accent-emerald);
+  background: var(--accent-emerald);
+  color: #fff;
+}
+:root[data-theme="source"] .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+:root[data-theme="source"] .events-list-heading {
+  margin: 0 0 .65rem;
+}
+:root[data-theme="source"] .events-list-heading h2 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 1.05rem;
+}
+:root[data-theme="source"] #event-load-status:not(:empty) {
+  margin: .35rem 0 .65rem;
+  color: var(--accent-rose);
+  font-size: .86rem;
+}
+:root[data-theme="source"] #calendar-event-list {
+  display: grid;
+  gap: .85rem;
+}
+:root[data-theme="source"] #calendar-event-list .event-card {
+  margin: 0;
+  padding: 1rem;
+  border-color: var(--border-subtle);
+  border-radius: 14px;
+  background: var(--bg-surface);
+  box-shadow: none;
+}
+:root[data-theme="source"] #calendar-event-list .event-header {
+  align-items: flex-start;
+  gap: .5rem .75rem;
+  margin-bottom: .4rem;
+}
+:root[data-theme="source"] #calendar-event-list .event-title {
+  color: var(--text-primary);
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+:root[data-theme="source"] #calendar-event-list .event-meta {
+  margin-bottom: .65rem;
+  color: var(--text-secondary);
+  font-size: .9rem;
+  line-height: 1.45;
+}
+:root[data-theme="source"] #calendar-event-list .event-location-row {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+:root[data-theme="source"] #calendar-event-list .event-location-text {
+  color: var(--text-primary);
+}
+:root[data-theme="source"] #calendar-event-list .event-copy-location {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+:root[data-theme="source"] #calendar-event-list .event-copy-location svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+:root[data-theme="source"] #calendar-event-list .event-copy-location:hover {
+  border-color: var(--border-active);
+  color: var(--accent-emerald);
+}
+:root[data-theme="source"] #calendar-event-list .event-navigation-link {
+  min-height: 36px;
+  border-color: var(--border-subtle);
+  color: var(--accent-emerald);
+}
+:root[data-theme="source"] #calendar-event-list .event-desc {
+  margin: .55rem 0;
+  color: var(--text-secondary);
+}
+:root[data-theme="source"] #calendar-event-list .status-badge {
+  padding: .15rem .55rem;
+  border-color: var(--border-subtle);
+  border-radius: 99px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+:root[data-theme="source"] #calendar-event-list .status-badge.confirmed {
+  border-color: rgba(21, 77, 54, .2);
+  background: rgba(21, 77, 54, .07);
+  color: var(--accent-emerald);
+}
+:root[data-theme="source"] #calendar-event-list .status-badge.tentative {
+  border-color: rgba(173, 91, 33, .25);
+  background: rgba(173, 91, 33, .08);
+  color: var(--accent-amber);
+}
+:root[data-theme="source"] #calendar-event-list .event-status-indicator {
+  position: relative;
+  display: inline-grid;
+  flex: 0 0 36px;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+:root[data-theme="source"] #calendar-event-list .event-status-indicator svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+:root[data-theme="source"] #calendar-event-list .event-status-indicator .event-status-tooltip {
+  position: absolute;
+  z-index: 8;
+  top: calc(100% + .35rem);
+  right: 0;
+  width: min(15rem, calc(100vw - 3rem));
+  padding: .55rem .7rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: 0 8px 24px rgba(19, 40, 32, .16);
+  font-size: .8rem;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: left;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .12s ease;
+}
+:root[data-theme="source"] #calendar-event-list .event-status-indicator.is-tooltip-open .event-status-tooltip { visibility: visible; opacity: 1; }
+@media (hover: hover) and (pointer: fine) {
+  :root[data-theme="source"] #calendar-event-list .event-status-indicator:hover .event-status-tooltip,
+  :root[data-theme="source"] #calendar-event-list .event-status-indicator:focus-visible .event-status-tooltip {
+    visibility: visible;
+    opacity: 1;
+  }
+}
+:root[data-theme="source"] #calendar-event-list .rsvp-section {
+  border-top-color: var(--border-subtle);
+}
+:root[data-theme="source"] #calendar-event-list .rsvp-buttons {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .35rem;
+}
+:root[data-theme="source"] #calendar-event-list .rsvp-btn {
+  min-height: 44px;
+  padding: 8px 6px;
+  border-color: var(--border-subtle);
+  border-radius: 9px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: .88rem;
+}
+:root[data-theme="source"] #calendar-event-list .rsvp-attendees {
+  color: var(--text-secondary);
+  font-size: .86rem;
+}
+:root[data-theme="source"] #calendar-event-list .rsvp-attendees strong {
+  color: var(--text-primary);
+}
+:root[data-theme="source"] #calendar-event-list .rsvp-btn svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 html,
 body {
   min-height: 100%;
@@ -2929,3 +3605,143 @@ select option { background: var(--bg-elevated); color: var(--text-primary); }
 }
 .account-theme-copy h2 { margin: 0; font-size: 1.05rem; }
 .account-theme-copy p { margin: .2rem 0 0; font-size: .86rem; color: var(--text-secondary); }
+
+/* Restore the compact Home dashboard structure from the GoWitness prototype. */
+:root[data-theme="source"] .home-welcome {
+  margin: .25rem 0 1rem;
+}
+:root[data-theme="source"] .home-welcome h1 {
+  margin: 0 0 .75rem;
+  color: var(--text-primary);
+  font-size: clamp(1.7rem, 6vw, 2.25rem);
+  line-height: 1.12;
+  letter-spacing: -.04em;
+}
+:root[data-theme="source"] .home-new-chat {
+  display: block;
+  width: 100%;
+  min-height: 3.25rem;
+  border-radius: 9px;
+  background: var(--accent-emerald);
+  color: #fff;
+  font-size: 1rem;
+  font-weight: 700;
+}
+:root[data-theme="source"] .home-new-chat:hover { background: #103f2c; }
+:root[data-theme="source"] .home-welcome-subtitle {
+  margin: .55rem 0 0;
+  color: var(--text-secondary);
+  font-size: .9rem;
+}
+:root[data-theme="source"] #home-dashboard-content {
+  display: grid;
+  gap: .1rem;
+}
+:root[data-theme="source"] #home-dashboard-content > .witnesses-today-card,
+:root[data-theme="source"] #home-dashboard-content > .team-achievements-card,
+:root[data-theme="source"] #home-dashboard-content > .chat-calendar-card {
+  margin: 0;
+  padding: .55rem 0;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+:root[data-theme="source"] #home-dashboard-content > .witnesses-today-card .witnesses-today-header {
+  align-items: center;
+  gap: .6rem;
+  padding: 0;
+}
+:root[data-theme="source"] #home-dashboard-content .witnesses-today-title-group { flex: 1 1 auto; }
+:root[data-theme="source"] #home-dashboard-content .witnesses-today-toggle {
+  min-height: 2.75rem;
+  padding: .3rem 0;
+  color: var(--text-primary);
+  font-size: 1.05rem;
+  font-weight: 750;
+}
+:root[data-theme="source"] #home-dashboard-content .witnesses-today-toggle > span:first-child {
+  color: inherit;
+}
+:root[data-theme="source"] #home-dashboard-content .witnesses-today-explanation { display: none; }
+:root[data-theme="source"] #home-dashboard-content .witnesses-today-filters {
+  gap: .15rem;
+  padding: .12rem;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+}
+:root[data-theme="source"] #home-dashboard-content .witnesses-today-filter {
+  min-height: 2rem;
+  padding: .25rem .45rem;
+  color: var(--text-secondary);
+  font-size: .72rem;
+}
+:root[data-theme="source"] #home-dashboard-content .witnesses-today-filter[aria-pressed="true"] {
+  border-color: transparent;
+  background: var(--bg-elevated);
+  color: var(--accent-emerald);
+}
+:root[data-theme="source"] #home-dashboard-content .witnesses-today-content {
+  padding: .15rem 0 .35rem .65rem;
+  border: 0;
+}
+:root[data-theme="source"] #home-dashboard-content .witnesses-today-item {
+  padding: .35rem 0;
+  border: 0;
+}
+:root[data-theme="source"] #home-dashboard-content .witness-chats-disclosure > summary {
+  color: var(--accent-emerald);
+  font-weight: 650;
+}
+:root[data-theme="source"] #home-dashboard-content .witnesses-today-team {
+  margin: .1rem 0 0 1.1rem;
+  font-size: .78rem;
+}
+:root[data-theme="source"] #home-dashboard-content .team-achievements-card h3,
+:root[data-theme="source"] #home-dashboard-content .chat-calendar-card h3 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 1.05rem;
+}
+:root[data-theme="source"] .full-chat-log-link {
+  margin: .6rem 0 1rem;
+}
+@media (max-width: 520px) {
+  :root[data-theme="source"] #home-dashboard-content > .witnesses-today-card .witnesses-today-header {
+    flex-wrap: wrap;
+  }
+  :root[data-theme="source"] #home-dashboard-content .witnesses-today-filters {
+    width: 100%;
+    padding-inline-start: .55rem;
+  }
+  :root[data-theme="source"] #home-dashboard-content .witnesses-today-filter {
+    flex: 0 0 auto;
+  }
+}
+
+#event-rsvp-status:not(:empty) {
+  margin: .35rem 0;
+  color: var(--accent-amber);
+  font-size: .85rem;
+}
+.chat-entry-card,
+.chat-entry-form,
+.chat-entry-footer,
+.chat-entry-participants {
+  min-width: 0;
+  max-width: 100%;
+}
+@media (max-width: 640px) {
+  .chat-entry-footer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+  }
+  .chat-entry-save,
+  .chat-entry-participants {
+    width: 100%;
+    max-width: 100%;
+  }
+}

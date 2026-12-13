@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Evangelism Tracker</title>
+  <title>GoWitness</title>
   
   <!-- PWA & Mobile Add to Home Screen Support -->
   <link rel="manifest" href="manifest.json">
@@ -15,7 +15,7 @@
   <meta name="apple-mobile-web-app-title" content="Evangelism Tracker">
   <link rel="apple-touch-icon" href="icons/trackerlogo.png">
   
-  <link rel="stylesheet" href="style.css?v=22">
+  <link rel="stylesheet" href="style.css?v=25">
 </head>
 <body>
   <svg hidden aria-hidden="true">
@@ -45,7 +45,7 @@
     <section id="auth-screen" class="screen active">
       <div class="card">
         <img class="login-logo" src="icons/trackerlogo.png" alt="Evangelism Tracker logo">
-        <h2>Evangelism Tracker</h2>
+        <h2>GoWitness</h2>
         <p class="subtitle">Log in to track your conversations & outings</p>
         
         <form id="login-form">
@@ -69,7 +69,7 @@
           </div>
 
           <label class="checkbox-label" for="stay-signed-in">
-            <input type="checkbox" id="stay-signed-in">
+            <input type="checkbox" id="stay-signed-in" checked>
             <span>Stay logged in</span>
           </label>
 
@@ -83,17 +83,14 @@
     <!-- MAIN APP DASHBOARD -->
     <section id="dashboard-screen" class="screen">
       <header class="app-header">
-        <div class="app-brand">
-          <img class="app-logo" src="icons/icon-192.png" alt="Profile photo">
-          <div>
-            <h1 id="user-display-name">Evangelism Tracker</h1>
-            <span id="group-badge" class="badge group-tag">Global</span>
-            <span id="role-badge" class="badge">Member</span>
-          </div>
+        <div class="app-brand" aria-label="GoWitness">
+          <svg class="brand-mark" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v16M4.5 7.5h11" /></svg>
+          <h1>GoWitness</h1>
+          <span id="user-display-name" hidden></span>
+          <span id="group-badge" class="badge group-tag" hidden>Global</span>
+          <span id="role-badge" class="badge" hidden>Member</span>
         </div>
         <div class="header-actions">
-          <span class="field-status" role="status" aria-live="polite"><span class="field-status-dot" aria-hidden="true"></span>Field mode</span>
-          <img class="header-logo" src="icons/trackerlogo.png" alt="Evangelism Tracker logo">
           <button id="logout-btn" class="btn-text">Log Out</button>
         </div>
       </header>
@@ -101,15 +98,15 @@
       <!-- NAVIGATION TABS -->
       <nav class="tab-bar">
         <button class="tab-btn active" data-tab="tab-home">Home</button>
-        <button class="tab-btn" data-tab="tab-tracker">+Chat</button>
+        <button class="tab-btn" data-tab="tab-tracker">Chat</button>
         <button class="tab-btn" data-tab="tab-calendar">Events</button>
-        <button class="tab-btn" data-tab="tab-resources">Resources</button>
         <button class="menu-toggle" id="more-menu-toggle" type="button" aria-label="More navigation" aria-expanded="false" aria-controls="more-menu">
           <span></span><span></span><span></span>
         </button>
         <div class="more-menu" id="more-menu" hidden>
           <button class="tab-btn" data-tab="tab-account">Account</button>
           <button class="tab-btn" data-tab="tab-stats">Stats</button>
+          <button class="tab-btn" data-tab="tab-resources">Resources</button>
           <button class="tab-btn" id="nav-team-tab" data-tab="tab-team" style="display: none;">Our Team</button>
           <button class="tab-btn" id="nav-admin-tab" data-tab="tab-admin" style="display: none;">System Admin</button>
         </div>
@@ -119,6 +116,11 @@
 
         <!-- HOME TAB -->
         <div id="tab-home" class="tab-content active">
+          <section class="home-welcome" aria-labelledby="home-welcome-title">
+            <h1 id="home-welcome-title">Go serve your king!</h1>
+            <button type="button" id="home-new-chat" class="btn primary home-new-chat">+ Chat</button>
+            <p id="home-welcome-subtitle" class="home-welcome-subtitle">Welcome back</p>
+          </section>
           <div id="home-dashboard-content"></div>
           <button type="button" class="btn outline full-chat-log-link" data-tab="tab-chat-log" data-log-entry="home">View Full Chat Log</button>
         </div>
@@ -316,8 +318,8 @@
           <div class="card witnesses-today-card" id="witnesses-today-disclosure">
             <div class="witnesses-today-header">
               <div class="witnesses-today-title-group">
-                <button type="button" class="witnesses-today-toggle" id="witnesses-today-toggle" aria-expanded="false" aria-controls="witnesses-today-content">
-                  <span id="witnesses-today-summary">Today's Chats (0)</span>
+                <button type="button" class="witnesses-today-toggle" id="witnesses-today-toggle" aria-expanded="true" aria-controls="witnesses-today-content">
+                  <span id="witnesses-today-summary">Who witnessed today (0)</span>
                   <span class="witnesses-today-chevron" aria-hidden="true"></span>
                 </button>
                 <p class="witnesses-today-explanation">People who have had a chat in the last 24 hours</p>
@@ -328,7 +330,7 @@
                 <button type="button" class="witnesses-today-filter" data-witness-filter="all-teams" aria-pressed="true">All Teams</button>
               </div>
             </div>
-            <div class="witnesses-today-content" id="witnesses-today-content" hidden>
+            <div class="witnesses-today-content" id="witnesses-today-content">
               <ul id="witnesses-today-list" class="log-list">
                 <li class="empty-state">Expand to see who has logged chats in the last 24 hours.</li>
               </ul>
@@ -338,8 +340,8 @@
           <div class="card witnesses-today-card" id="witnesses-yesterday-disclosure">
             <div class="witnesses-today-header">
               <div class="witnesses-today-title-group">
-                <button type="button" class="witnesses-today-toggle" id="witnesses-yesterday-toggle" aria-expanded="false" aria-controls="witnesses-yesterday-content">
-                  <span id="witnesses-yesterday-summary">Yesterday's Chats (0)</span>
+                <button type="button" class="witnesses-today-toggle" id="witnesses-yesterday-toggle" aria-expanded="true" aria-controls="witnesses-yesterday-content">
+                  <span id="witnesses-yesterday-summary">Who witnessed yesterday (0)</span>
                   <span class="witnesses-today-chevron" aria-hidden="true"></span>
                 </button>
                 <p class="witnesses-today-explanation">People who have had a chat in the last 48-24 hours</p>
@@ -350,7 +352,7 @@
                 <button type="button" class="witnesses-today-filter" data-witness-filter="all-teams" aria-pressed="true">All Teams</button>
               </div>
             </div>
-            <div class="witnesses-today-content" id="witnesses-yesterday-content" hidden>
+            <div class="witnesses-today-content" id="witnesses-yesterday-content">
               <ul id="witnesses-yesterday-list" class="log-list">
                 <li class="empty-state">Expand to see who logged chats 48-24 hours ago.</li>
               </ul>
@@ -565,15 +567,50 @@
             <button type="button" class="btn outline" data-tab="tab-chat-log" data-log-entry="stats">Browse Chats</button>
           </div>
           <div id="stats-panel-slot"></div>
+          <div class="card expanded-stats-card" aria-labelledby="expanded-stats-title">
+            <div class="stats-breakdown-header">
+              <div>
+                <p class="eyebrow">Prototype overview</p>
+                <h3 id="expanded-stats-title">Outreach Highlights</h3>
+              </div>
+              <div id="stats-highlight-metrics" class="stats-segments" role="group" aria-label="Highlight metric">
+                <button type="button" data-stats-metric="chats" aria-pressed="true">Chats</button>
+                <button type="button" data-stats-metric="heard" aria-pressed="false">Gospel</button>
+                <button type="button" data-stats-metric="professions" aria-pressed="false">Professions</button>
+              </div>
+            </div>
+            <h4 class="stats-ranking-title">Top 10 days</h4>
+            <ol id="expanded-stats-top-days" class="stats-top-days"></ol>
+            <p id="expanded-stats-empty" class="empty-state" hidden>No recorded counts for this metric and date range.</p>
+            <div class="stats-trend-heading">
+              <h4 id="stats-trend-title">Trends</h4>
+              <div id="stats-trend-period" class="stats-segments" role="group" aria-label="Trend interval">
+                <button type="button" data-stats-interval="day" aria-pressed="true">Days</button>
+                <button type="button" data-stats-interval="week" aria-pressed="false">Weeks</button>
+                <button type="button" data-stats-interval="month" aria-pressed="false">Months</button>
+              </div>
+            </div>
+            <div id="stats-trend-chart" class="stats-trend-chart" aria-label="Stats trend"></div>
+            <p id="stats-trend-detail" class="empty-state" role="status"></p>
+          </div>
+          <div class="stats-action-grid" aria-label="Stats directories">
+            <button type="button" class="btn outline" data-tab="tab-team" data-stats-team-action="members">Members and Guests</button>
+            <button type="button" class="btn outline" data-tab="tab-team" data-stats-team-action="photos">Team Photos</button>
+          </div>
         </div>
 
         <!-- TAB 2: CALENDAR -->
         <div id="tab-calendar" class="tab-content">
           <div class="events-heading">
-            <h3>Events</h3>
+            <h1>Events</h1>
             <div class="event-actions">
-              <button type="button" class="btn outline" id="cycle-event-view" aria-label="Switch to calendar view">Calendar view</button>
-              <button type="button" class="btn primary" id="open-event-form-layout">+ Create event</button>
+              <button type="button" class="btn outline event-icon-button" id="cycle-event-view" aria-label="Switch to calendar view" title="Calendar view">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16M2 7h.01M2 12h.01M2 17h.01" /></svg>
+                <span class="sr-only">Calendar view</span>
+              </button>
+              <button type="button" class="btn primary event-icon-button" id="open-event-form-layout" aria-label="Create event" title="Create event">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+              </button>
             </div>
           </div>
           <div class="card calendar-card" id="event-calendar" hidden>
@@ -587,14 +624,13 @@
             </div>
             <div id="event-calendar-days"></div>
           </div>
-          <div class="card">
-            <div class="events-list-heading">
-              <h3 id="upcoming-events-title">Upcoming Local Outings</h3>
-              <button type="button" class="btn-text small" id="show-completed-events">Show completed</button>
-            </div>
-            <div id="calendar-event-list" class="event-list">
-              <p class="empty-state">No upcoming events scheduled for your group.</p>
-            </div>
+          <div class="events-list-heading">
+            <h2 id="upcoming-events-title">Upcoming Local Outings</h2>
+          </div>
+          <p id="event-load-status" role="status" aria-live="polite"></p>
+          <p id="event-rsvp-status" role="status" aria-live="polite"></p>
+          <div id="calendar-event-list" class="event-list">
+            <p class="empty-state">No upcoming events scheduled for your group.</p>
           </div>
 
           <div class="modal" id="add-event-modal" role="dialog" aria-modal="true" aria-labelledby="add-event-title">
@@ -632,36 +668,6 @@
               <button type="submit" class="btn primary">Add Event</button>
             </form>
             </div>
-          </div>
-          <div class="card expanded-stats-card" aria-labelledby="expanded-stats-title">
-            <div class="stats-breakdown-header">
-              <div>
-                <p class="eyebrow">Prototype overview</p>
-                <h3 id="expanded-stats-title">Outreach Highlights</h3>
-              </div>
-              <div id="stats-highlight-metrics" class="stats-segments" role="group" aria-label="Highlight metric">
-                <button type="button" data-stats-metric="chats" aria-pressed="true">Chats</button>
-                <button type="button" data-stats-metric="heard" aria-pressed="false">Gospel</button>
-                <button type="button" data-stats-metric="professions" aria-pressed="false">Professions</button>
-              </div>
-            </div>
-            <h4 class="stats-ranking-title">Top 10 days</h4>
-            <ol id="expanded-stats-top-days" class="stats-top-days"></ol>
-            <p id="expanded-stats-empty" class="empty-state" hidden>No recorded counts for this metric and date range.</p>
-            <div class="stats-trend-heading">
-              <h4 id="stats-trend-title">Trends</h4>
-              <div id="stats-trend-period" class="stats-segments" role="group" aria-label="Trend interval">
-                <button type="button" data-stats-interval="day" aria-pressed="true">Days</button>
-                <button type="button" data-stats-interval="week" aria-pressed="false">Weeks</button>
-                <button type="button" data-stats-interval="month" aria-pressed="false">Months</button>
-              </div>
-            </div>
-            <div id="stats-trend-chart" class="stats-trend-chart" aria-label="Stats trend"></div>
-            <p id="stats-trend-detail" class="empty-state" role="status"></p>
-          </div>
-          <div class="stats-action-grid" aria-label="Stats directories">
-            <button type="button" class="btn outline" data-tab="tab-team" data-stats-team-action="members">Members and Guests</button>
-            <button type="button" class="btn outline" data-tab="tab-team" data-stats-team-action="photos">Team Photos</button>
           </div>
         </div>
 
@@ -1225,7 +1231,7 @@
   <script src="config.js"></script>
   <script src="supabase.js"></script>
   <script src="release-notes.js"></script>
-  <script src="app.js?v=36"></script>
+  <script src="app.js?v=40"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
