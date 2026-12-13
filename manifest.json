@@ -1,0 +1,20 @@
+﻿{
+  "name": "Evangelism Tracker",
+  "short_name": "Evangelism Tracker",
+  "description": "Track evangelism conversations, outings, and team resources.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#060d17",
+  "theme_color": "#ed8208",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "icons/trackerlogo.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
