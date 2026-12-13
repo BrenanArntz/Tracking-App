@@ -1693,6 +1693,7 @@ async function showDashboard() {
     populateTimezoneSelect('team-timezone', groupTimezone);
   }
   document.getElementById('team-timezone').disabled = !canChangeTimezone;
+  renderAccountTab();
   populateTimezoneSelect('new-group-timezone', getBrowserTimezone());
   const memberRoleSelect = document.getElementById('member-role');
   memberRoleSelect.disabled = isAdmin;
@@ -1811,7 +1812,217 @@ function switchTab(tabId) {
 
   if (activeBtn) activeBtn.classList.add('active');
   if (activeContent) activeContent.classList.add('active');
+  if (tabId === 'tab-account') renderAccountTab();
 }
+
+const ACCOUNT_REMINDER_OPTIONS = [
+  ['created', 'Created'],
+  ['1d', '1 day before'],
+  ['2h', '2 hours before'],
+  ['30m', '30 min before']
+];
+
+function getSavedAccountReminders() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('evangelism_account_email_reminders') || 'null');
+    if (Array.isArray(raw)) return new Set(raw);
+  } catch {}
+  return new Set(['created', '1d']);
+}
+
+function renderAccountReminderOffsets() {
+  const container = document.getElementById('email-offsets');
+  if (!container) return;
+  const selected = getSavedAccountReminders();
+  container.replaceChildren(...ACCOUNT_REMINDER_OPTIONS.map(([key, label]) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.setAttribute('aria-pressed', String(selected.has(key)));
+    button.addEventListener('click', () => {
+      const next = getSavedAccountReminders();
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      localStorage.setItem('evangelism_account_email_reminders', JSON.stringify([...next]));
+      renderAccountReminderOffsets();
+    });
+    return button;
+  }));
+}
+
+function renderAccountTab() {
+  if (!currentUser) return;
+  const titleEl = document.getElementById('account-profile-title');
+  const usernameEl = document.getElementById('account-username');
+  const displayNameEl = document.getElementById('account-display-name');
+  const memberSinceEl = document.getElementById('account-member-since');
+  const summaryEl = document.getElementById('account-profile-summary');
+  const teamListEl = document.getElementById('account-team-list');
+  const chatsEl = document.getElementById('account-chats');
+
+  if (titleEl) titleEl.textContent = currentUser.name || 'Account';
+  if (usernameEl) usernameEl.textContent = currentUser.email || '—';
+  if (displayNameEl) displayNameEl.textContent = currentUser.name || '—';
+  if (memberSinceEl) {
+    memberSinceEl.textContent = currentUser.createdAt
+      ? new Date(currentUser.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })
+      : '—';
+  }
+  if (summaryEl) {
+    const groupLabel = getEffectiveGroupName() || currentUser.groupName || '';
+    const roleLabel = currentUser.role ? currentUser.role.replace('_', ' ') : '';
+    summaryEl.textContent = [groupLabel, roleLabel].filter(Boolean).join(' · ');
+    summaryEl.hidden = !summaryEl.textContent;
+  }
+
+  if (teamListEl) {
+    const groupName = getEffectiveGroupName() || currentUser.groupName || 'My Team';
+    const members = getStoredArray('evangelism_team');
+    const roleLabel = currentUser.role ? currentUser.role.replace('_', ' ') : 'member';
+    const card = document.createElement('article');
+    card.className = 'account-team';
+    const header = document.createElement('div');
+    header.className = 'account-team-header';
+    const nameWrap = document.createElement('div');
+    nameWrap.className = 'account-team-name';
+    const heading = document.createElement('h3');
+    heading.textContent = groupName;
+    nameWrap.append(heading);
+    const controls = document.createElement('div');
+    controls.className = 'account-team-controls';
+    const badge = document.createElement('span');
+    badge.className = 'account-team-badge';
+    badge.textContent = roleLabel;
+    controls.append(badge);
+    header.append(nameWrap, controls);
+    const meta = document.createElement('p');
+    meta.textContent = `${members.length} ${members.length === 1 ? 'member' : 'members'}`;
+    card.append(header, meta);
+    teamListEl.replaceChildren(card);
+  }
+
+  if (chatsEl) {
+    const myChats = getStoredArray('evangelism_logs').filter(log => (
+      log.authorId === currentUser.authUserId
+      || (Array.isArray(log.evangelists) && (
+        log.evangelists.includes(currentUser.authUserId) || log.evangelists.includes(currentUser.name)
+      ))
+    ));
+    const summary = chatsEl.querySelector('summary');
+    if (summary) summary.textContent = `Chats (${myChats.length})`;
+    let list = chatsEl.querySelector('.account-chats-list');
+    if (!list) {
+      list = document.createElement('div');
+      list.className = 'account-chats-list';
+      chatsEl.append(list);
+    }
+    if (myChats.length) {
+      list.replaceChildren(...myChats.slice(0, 10).map(log => {
+        const row = document.createElement('div');
+        row.className = 'account-chat-row';
+        const left = document.createElement('span');
+        left.textContent = log.name || 'Unnamed chat';
+        const right = document.createElement('span');
+        right.textContent = [log.date, log.location].filter(Boolean).join(' · ');
+        row.append(left, right);
+        return row;
+      }));
+    } else {
+      const empty = document.createElement('p');
+      empty.className = 'empty-state';
+      empty.textContent = 'No chats logged yet.';
+      list.replaceChildren(empty);
+    }
+  }
+
+  renderAccountReminderOffsets();
+}
+
+(function initAccountTabControls() {
+  const helpBtn = document.getElementById('notification-help-button');
+  if (helpBtn) {
+    helpBtn.addEventListener('click', () => {
+      const expanded = helpBtn.getAttribute('aria-expanded') === 'true';
+      helpBtn.setAttribute('aria-expanded', String(!expanded));
+    });
+  }
+
+  const badgeToggle = document.getElementById('upcoming-event-badge-setting');
+  if (badgeToggle) {
+    const saved = localStorage.getItem('evangelism_upcoming_event_badge');
+    if (saved !== null) badgeToggle.checked = saved === 'true';
+    badgeToggle.addEventListener('change', () => {
+      localStorage.setItem('evangelism_upcoming_event_badge', String(badgeToggle.checked));
+    });
+  }
+
+  const addTeamBtn = document.getElementById('add-team');
+  if (addTeamBtn) {
+    addTeamBtn.addEventListener('click', () => switchTab('tab-team'));
+  }
+
+  const editProfileBtn = document.getElementById('edit-profile');
+  if (editProfileBtn) {
+    editProfileBtn.addEventListener('click', () => {
+      if (typeof openEditUserModal === 'function' && currentUser) {
+        openEditUserModal(currentUser.authUserId);
+      } else {
+        const status = document.getElementById('account-status');
+        if (status) status.textContent = 'Profile editing is available from the Team tab.';
+      }
+    });
+  }
+
+  const openFeedbackHandler = () => {
+    const feedbackDetails = document.getElementById('account-feedback');
+    if (feedbackDetails) feedbackDetails.open = true;
+    const status = document.getElementById('feedback-inbox-status');
+    if (status) status.textContent = 'Feedback inbox is ready.';
+  };
+  document.getElementById('open-feedback')?.addEventListener('click', openFeedbackHandler);
+  document.getElementById('open-account-feedback-inbox')?.addEventListener('click', openFeedbackHandler);
+
+  document.getElementById('create-goal')?.addEventListener('click', () => {
+    const slot = document.getElementById('account-personal-goal-slot');
+    slot?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+
+  const applyPrototypeTheme = (theme) => {
+    const useSource = theme === 'source';
+    if (useSource) {
+      document.documentElement.dataset.theme = 'source';
+    } else {
+      delete document.documentElement.dataset.theme;
+    }
+    localStorage.setItem('evangelism_theme', useSource ? 'source' : 'prototype');
+
+    const cycleBtn = document.getElementById('cycle-appearance');
+    if (cycleBtn) {
+      const label = useSource ? 'Switch to Prototype theme' : 'Switch to Source theme';
+      cycleBtn.querySelector('use')?.setAttribute('href', useSource ? '#moon-icon' : '#sun-icon');
+      cycleBtn.setAttribute('aria-label', label);
+      cycleBtn.title = label;
+    }
+
+    const themeDesc = document.getElementById('account-theme-description');
+    if (themeDesc) {
+      themeDesc.textContent = useSource ? 'Current theme: Source (Light)' : 'Current theme: Prototype (Dark)';
+    }
+    const themeToggle = document.getElementById('account-theme-toggle');
+    if (themeToggle) {
+      themeToggle.textContent = useSource ? 'Switch to Prototype theme' : 'Switch to Source theme';
+    }
+  };
+
+  applyPrototypeTheme(localStorage.getItem('evangelism_theme') || 'prototype');
+
+  const toggleTheme = () => {
+    const isSource = document.documentElement.dataset.theme === 'source';
+    applyPrototypeTheme(isSource ? 'prototype' : 'source');
+  };
+  document.getElementById('cycle-appearance')?.addEventListener('click', toggleTheme);
+  document.getElementById('account-theme-toggle')?.addEventListener('click', toggleTheme);
+})();
 
 function updateChatProgressTrigger() {
   const selectedChoice = chatProgressOptions.find(choice => (

@@ -1,12 +1,13 @@
 // Evangelism Tracker - Service Worker
 // Keep this simple during local development so stale app code does not
 // stick around and break the UI on repeated testing.
-const CACHE_NAME = 'evangelism-tracker-v36';
+const CACHE_NAME = 'evangelism-tracker-v37';
 const STATIC_ASSETS = [
   '',
   'index.html',
   'signup.html',
   'app.js',
+  'config.js',
   'release-notes.js',
   'signup.js',
   'supabase.js',

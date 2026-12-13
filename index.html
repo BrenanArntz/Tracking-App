@@ -15,9 +15,29 @@
   <meta name="apple-mobile-web-app-title" content="Evangelism Tracker">
   <link rel="apple-touch-icon" href="icons/trackerlogo.png">
   
-  <link rel="stylesheet" href="style.css?v=21">
+  <link rel="stylesheet" href="style.css?v=22">
 </head>
 <body>
+  <svg hidden aria-hidden="true">
+    <symbol id="circle-plus-icon" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9"/>
+      <path d="M8 12h8m-4-4v8"/>
+    </symbol>
+    <symbol id="gear-icon" viewBox="0 0 24 24">
+      <path d="M10 3h4l.7 2.6 2 .9L19 5l2 3.5-2 1.8v2.4l2 1.8L19 18l-2.3-.9-2 .9L14 21h-4l-.7-3-2-.9L5 18l-2-3.5 2-1.8v-2.4L3 8.5 5 5l2.3 1.5 2-.9L10 3Z"/>
+      <circle cx="12" cy="11.8" r="3"/>
+    </symbol>
+    <symbol id="sun-icon" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="4"/>
+      <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/>
+    </symbol>
+    <symbol id="moon-icon" viewBox="0 0 24 24">
+      <path d="M20.8 14.3A8.9 8.9 0 0 1 9.7 3.2a9 9 0 1 0 11.1 11.1Z"/>
+    </symbol>
+    <symbol id="feedback-icon" viewBox="0 0 24 24">
+      <path d="M20 4H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3v3l4-3h9a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2ZM7 9h10M7 13h6"/>
+    </symbol>
+  </svg>
 
   <div class="app-container">
 
@@ -418,10 +438,124 @@
 
         <!-- ACCOUNT TAB -->
         <div id="tab-account" class="tab-content">
-          <div class="card">
+          <div class="account-page-heading">
             <h3>Account</h3>
-            <div id="account-personal-goal-slot"></div>
+            <div class="account-header-actions">
+              <button type="button" class="icon-button action-icon" id="open-feedback" aria-label="Send feedback" title="Send feedback" aria-haspopup="dialog">
+                <svg aria-hidden="true"><use href="#feedback-icon"/></svg>
+              </button>
+              <button type="button" class="icon-button action-icon" id="cycle-appearance" aria-label="Switch to dark mode">
+                <svg aria-hidden="true"><use href="#moon-icon"/></svg>
+              </button>
+            </div>
           </div>
+          <section class="card" id="hosted-stage-account" aria-label="Staging account" hidden>
+            <form class="fields" id="hosted-stage-sign-in" hidden>
+              <label>Email <input name="email" type="email" autocomplete="username" required></label>
+              <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+              <button class="btn primary" type="submit">Sign in to staging</button>
+            </form>
+            <button class="btn outline" id="hosted-stage-sign-out" type="button" hidden>Sign out</button>
+            <p id="hosted-stage-account-status" role="status"></p>
+          </section>
+          <section class="card account-profile" aria-labelledby="account-profile-title">
+            <div>
+              <button type="button" id="view-account-photo" class="avatar-button" aria-label="View profile photo" aria-haspopup="dialog" hidden><img id="account-photo" class="account-avatar" alt=""></button>
+              <div class="account-profile-heading">
+                <h2 id="account-profile-title"></h2>
+                <button type="button" class="icon-button action-icon" id="edit-profile" aria-label="Edit profile" title="Edit profile" aria-haspopup="dialog">
+                  <svg aria-hidden="true"><use href="#gear-icon"/></svg>
+                </button>
+              </div>
+              <dl class="account-identity">
+                <div><dt>Username</dt><dd id="account-username"></dd></div>
+                <div><dt>Display name</dt><dd id="account-display-name"></dd></div>
+                <div id="account-birthday-row" hidden><dt>Birthday</dt><dd id="account-birthday"></dd></div>
+                <div><dt>Member since</dt><dd id="account-member-since"></dd></div>
+              </dl>
+              <p id="account-profile-summary" hidden></p>
+            </div>
+          </section>
+          <section class="card account-theme-card" aria-labelledby="account-theme-title">
+            <div class="account-theme-copy">
+              <h2 id="account-theme-title">Appearance</h2>
+              <p id="account-theme-description">Current theme: Prototype (Dark)</p>
+            </div>
+            <button type="button" class="btn outline" id="account-theme-toggle">Switch to Source theme</button>
+          </section>
+          <section class="card" aria-labelledby="my-teams-title">
+            <div class="account-section-heading">
+              <h2 id="my-teams-title">My Teams</h2>
+              <button type="button" class="icon-button action-icon" id="add-team" aria-label="Add a team" title="Add a team" aria-haspopup="dialog">
+                <svg aria-hidden="true"><use href="#circle-plus-icon"/></svg>
+              </button>
+            </div>
+            <div id="account-team-list"></div>
+          </section>
+          <details class="card account-disclosure" id="account-chats">
+            <summary>Chats</summary>
+          </details>
+          <section class="card" aria-labelledby="account-goals-title">
+            <div class="account-section-heading"><h2 id="account-goals-title">Personal Goals</h2><button type="button" class="icon-button" id="create-goal" aria-label="Create a personal goal">+</button></div>
+            <div id="account-personal-goal-slot"></div>
+            <div id="personal-goal-list"></div>
+            <details id="goal-history" hidden>
+              <summary>Goal History</summary>
+              <ul id="goal-history-list"></ul>
+            </details>
+          </section>
+          <details class="card account-disclosure" id="event-notification-defaults">
+            <summary>Event Notifications</summary>
+            <p class="reminder-channel">Via email</p>
+            <div class="reminder-offsets" id="email-offsets" role="group" aria-label="Email reminder timing"></div>
+            <div id="push-reminder-controls" hidden>
+              <p class="reminder-channel">Via push</p>
+              <div class="reminder-offsets" id="push-offsets" role="group" aria-label="Push reminder timing"></div>
+            </div>
+            <p class="reminder-channel" id="push-coming-soon">Push notifications coming soon</p>
+            <label class="upcoming-event-badge-setting">
+              <input type="checkbox" role="switch" id="upcoming-event-badge-setting" checked>
+              Upcoming Event Badge
+            </label>
+            <div class="notification-help">
+              <button type="button" id="notification-help-button" aria-label="About event notifications" aria-describedby="notification-help-text" aria-expanded="false"><span aria-hidden="true">?</span></button>
+              <p id="notification-help-text" role="tooltip">“Created” alerts you when a new event is posted. The other options remind you before an event. Clear all choices to turn off notifications.</p>
+            </div>
+          </details>
+          <details class="card account-disclosure" id="account-feedback">
+            <summary id="account-feedback-title">Feedback</summary>
+            <section aria-label="Feedback submissions">
+              <div class="feedback-inbox-controls">
+                <div class="feedback-filter-actions">
+                  <div class="feedback-primary-controls">
+                    <button type="button" class="btn outline" id="open-account-feedback-inbox" aria-haspopup="dialog">Send feedback</button>
+                    <select id="filter-feedback-subject" aria-label="Filter feedback by subject" aria-controls="feedback-inbox">
+                      <option value="">All subjects</option>
+                    </select>
+                  </div>
+                  <select id="filter-feedback-status" aria-label="Filter feedback by status" aria-controls="feedback-inbox">
+                    <option value="">All statuses</option>
+                  </select>
+                  <select id="filter-feedback-notes" aria-label="Filter feedback by admin note" aria-controls="feedback-inbox">
+                    <option value="">All reports</option>
+                    <option value="with">With notes</option>
+                    <option value="without">Without notes</option>
+                  </select>
+                </div>
+              </div>
+              <p id="feedback-inbox-status" role="status"></p>
+              <div id="feedback-inbox"></div>
+            </section>
+          </details>
+          <details class="card account-disclosure" id="account-import-export" hidden>
+            <summary>Data</summary>
+            <div class="form-actions">
+              <button type="button" class="btn outline" id="open-chat-import" aria-haspopup="dialog">Import chats</button>
+              <button type="button" class="btn outline" id="open-chat-export" aria-haspopup="dialog">Export chats</button>
+              <button type="button" class="btn outline team-removal-action" id="open-chat-deletion" aria-haspopup="dialog" hidden>Delete Chats</button>
+            </div>
+          </details>
+          <p id="account-status" role="status"></p>
         </div>
 
         <!-- STATS TAB -->
@@ -1088,9 +1222,10 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
   <script src="supabase.js"></script>
   <script src="release-notes.js"></script>
-  <script src="app.js?v=35"></script>
+  <script src="app.js?v=36"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

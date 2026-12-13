@@ -2,9 +2,9 @@
 // Replace the placeholder values below with your real Supabase project URL and anon key.
 // You can also move this into a real environment config later if you prefer.
 
-const SUPABASE_CONFIG = {
-  url: 'https://toexpyjgwlmmehjpapoj.supabase.co',
-  anonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRvZXhweWpnd2xtbWVoanBhcG9qIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODgwNTA0NjIsImV4cCI6MjEwMzYyNjQ2Mn0.z3vaFvzIXp2Wwv4tpu_0QYJjsAN3Jtt_RB_IZ7aL_K8'
+const SUPABASE_CONFIG = window.SUPABASE_CONFIG || {
+  url: 'https://umdpwjxbmjvtsdqyjegj.supabase.co',
+  anonKey: 'sb_publishable_wBokf31sYRa4STyXFR65yQ_nYl_VdmB'
 };
 
 let supabaseClient = null;
