@@ -15,7 +15,7 @@
   <meta name="apple-mobile-web-app-title" content="Evangelism Tracker">
   <link rel="apple-touch-icon" href="icons/trackerlogo.png">
   
-  <link rel="stylesheet" href="style.css?v=19">
+  <link rel="stylesheet" href="style.css?v=21">
 </head>
 <body>
 
@@ -81,7 +81,7 @@
       <!-- NAVIGATION TABS -->
       <nav class="tab-bar">
         <button class="tab-btn active" data-tab="tab-home">Home</button>
-        <button class="tab-btn" data-tab="tab-tracker">+ Log</button>
+        <button class="tab-btn" data-tab="tab-tracker">+Chat</button>
         <button class="tab-btn" data-tab="tab-calendar">Events</button>
         <button class="tab-btn" data-tab="tab-resources">Resources</button>
         <button class="menu-toggle" id="more-menu-toggle" type="button" aria-label="More navigation" aria-expanded="false" aria-controls="more-menu">
@@ -105,6 +105,109 @@
 
         <!-- TAB 1: CHAT LOG -->
         <div id="tab-tracker" class="tab-content active">
+          <section class="card chat-entry-card" aria-labelledby="chat-entry-title">
+            <div class="chat-entry-heading">
+              <h2 id="chat-entry-title" tabindex="-1">Log a conversation</h2>
+            </div>
+            <form id="tracker-form" class="chat-entry-form">
+              <div class="chat-entry-outcome">
+                <button type="button" class="chat-entry-selected-progress" id="chat-progress-trigger" aria-haspopup="dialog" aria-controls="chat-progress-picker" aria-label="Conversation progress: 0, No progress. Change progress">
+                  <span id="chat-progress-trigger-label">0 ⏳ No progress</span>
+                  <span class="chat-entry-progress-chevron" aria-hidden="true">⌄</span>
+                </button>
+                <select id="chat-progress" aria-hidden="true" tabindex="-1" hidden>
+                  <option value="0">0 - No Progress</option>
+                  <option value="1">1 - God's Existence</option>
+                  <option value="2">2 - Law</option>
+                  <option value="3">3 - False Ways</option>
+                  <option value="4">4 - Gospel</option>
+                  <option value="5">5 - Checking Questions</option>
+                  <option value="6">6 - Complete (Not Professing)</option>
+                  <option value="7">7 - Complete (Professed Faith)</option>
+                  <option value="8">8 - Already a Believer</option>
+                </select>
+              </div>
+              <div class="chat-entry-counts">
+                <div class="form-group conditional-counter" id="heard-gospel-row" style="display: none;">
+                  <label for="heard-gospel-count">How many heard the Gospel?</label>
+                  <div class="number-input-control">
+                    <button type="button" class="number-stepper" data-number-step="-1" aria-label="Decrease heard the Gospel count">&#8592;</button>
+                    <input type="number" id="heard-gospel-count" min="1" step="1" value="1">
+                    <button type="button" class="number-stepper" data-number-step="1" aria-label="Increase heard the Gospel count">&#8594;</button>
+                  </div>
+                </div>
+                <div class="form-group conditional-counter" id="professed-row" style="display: none;">
+                  <label for="professed-count">How many professed?</label>
+                  <div class="number-input-control">
+                    <button type="button" class="number-stepper" data-number-step="-1" aria-label="Decrease professed count">&#8592;</button>
+                    <input type="number" id="professed-count" min="1" step="1" value="1">
+                    <button type="button" class="number-stepper" data-number-step="1" aria-label="Increase professed count">&#8594;</button>
+                  </div>
+                </div>
+              </div>
+              <div class="chat-entry-name-location">
+                <div class="chat-entry-name-field">
+                  <label class="chat-entry-inline-field">
+                    <span>Name(s)</span>
+                    <input type="text" id="person-name" placeholder="Names or details" required>
+                  </label>
+                  <button type="button" class="chat-entry-photo-trigger" id="choose-chat-photo" aria-label="Add chat photo" title="Add photo">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h4l2-3h4l2 3h4a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z"/><circle cx="12" cy="13.5" r="3.5"/></svg>
+                  </button>
+                  <input type="file" id="chat-photo" accept="image/*" hidden>
+                  <button type="button" id="clear-chat-photo" class="chat-entry-photo-remove danger" aria-label="Remove selected photo" title="Remove photo" style="display: none;">&times;</button>
+                  <input type="hidden" id="chat-photo-delete" value="false">
+                </div>
+                <div class="chat-entry-location-field">
+                  <label class="chat-entry-inline-field" for="chat-location">
+                    <span>Location</span>
+                    <span class="location-autocomplete">
+                      <input type="text" id="chat-location" class="chat-location-input" data-suggestions="chat-location-suggestions" placeholder="Where did you meet?" autocomplete="off" aria-autocomplete="list" aria-controls="chat-location-suggestions" aria-expanded="false">
+                      <span id="chat-location-suggestions" class="location-suggestion-list" role="listbox" hidden></span>
+                    </span>
+                  </label>
+                </div>
+              </div>
+              <div class="chat-entry-date-duration">
+                <button type="button" class="chat-entry-time-button" id="chat-date-time-trigger" aria-haspopup="dialog" aria-controls="chat-date-time-picker">
+                  <span id="chat-date-value">Choose date</span>
+                  <span id="chat-time-value">Choose time</span>
+                </button>
+                <button type="button" class="chat-entry-duration-button" id="chat-duration-trigger" aria-label="Chat length: 10 min. Show next length">
+                  <span id="chat-duration-label">10 min</span>
+                </button>
+                <input type="date" id="chat-date" hidden>
+                <input type="time" id="chat-time" hidden>
+                <select id="chat-duration" hidden>
+                  <option value="under-10m" selected>10 min</option>
+                  <option value="10-20m">20 min</option>
+                  <option value="about-30m">30 min</option>
+                  <option value="about-45m">45 min</option>
+                  <option value="about-1h">60 min</option>
+                  <option value="about-1-5h">90 min</option>
+                  <option value="90m-plus">90+ min</option>
+                </select>
+              </div>
+              <label class="chat-entry-inline-field chat-entry-notes-field" for="chat-notes">
+                <span>Notes</span>
+                <textarea id="chat-notes" rows="1" placeholder="What did you discuss?"></textarea>
+              </label>
+              <label class="chat-entry-inline-field chat-entry-church-field" for="chat-church">
+                <span>Church</span>
+                <input type="text" id="chat-church" placeholder="Catholic">
+              </label>
+              <div class="chat-entry-footer">
+                <button type="submit" class="btn primary chat-entry-save">Save Chat</button>
+                <fieldset class="chat-entry-participants">
+                  <legend>Participating Evangelists</legend>
+                  <div id="evangelists-checkbox-group" class="checkbox-group"></div>
+                  <button type="button" id="show-additional-evangelists" class="checkbox-chip add-person-button">Add more</button>
+                  <input type="text" id="additional-evangelists" placeholder="Other participants, separated by commas" style="display: none;">
+                </fieldset>
+              </div>
+            </form>
+          </section>
+
           <div class="card team-stats-card" id="team-stats-card" aria-labelledby="team-stats-title">
             <div class="team-stats-heading">
               <div>
@@ -190,90 +293,6 @@
               <button type="button" id="dismiss-install-app-instructions" class="btn-text small">Dismiss</button>
             </div>
           </div>
-          <div class="card">
-            <h3>Log New Conversation</h3>
-            <form id="tracker-form">
-              <div class="form-group">
-                <label for="person-name">Person's Name / Details</label>
-                <input type="text" id="person-name" placeholder="e.g., John at the park" required>
-              </div>
-
-              <div class="form-group">
-                <label for="chat-date">Date</label>
-                <input type="date" id="chat-date" required>
-              </div>
-
-              <div class="form-group">
-                <label for="chat-location">Location</label>
-                <div class="location-autocomplete">
-                  <input type="text" id="chat-location" class="chat-location-input" data-suggestions="chat-location-suggestions" placeholder="Event name or location" autocomplete="off" aria-autocomplete="list" aria-controls="chat-location-suggestions" aria-expanded="false">
-                  <div id="chat-location-suggestions" class="location-suggestion-list" role="listbox" hidden></div>
-                </div>
-              </div>
-
-              <div class="form-group">
-                <label for="chat-church">Church</label>
-                <input type="text" id="chat-church" placeholder="Church (optional)">
-              </div>
-
-              <div class="form-group">
-                <label>Participating Evangelists</label>
-                <div id="evangelists-checkbox-group" class="checkbox-group"></div>
-                <button type="button" id="show-additional-evangelists" class="checkbox-chip add-person-button">Add more</button>
-                <input type="text" id="additional-evangelists" placeholder="Other participants, separated by commas" style="display: none;">
-              </div>
-
-              <div class="form-group">
-                <label for="chat-progress">Conversation Progress</label>
-                <select id="chat-progress">
-                  <option value="0">0 - No Progress</option>
-                  <option value="1">1 - God's Existence</option>
-                  <option value="2">2 - Law</option>
-                  <option value="3">3 - False Ways</option>
-                  <option value="4">4 - Gospel</option>
-                  <option value="5">5 - Checking Questions</option>
-                  <option value="6">6 - Complete (Not Professing)</option>
-                  <option value="7">7 - Complete (Professed Faith)</option>
-                  <option value="8">8 - Already a Believer</option>
-                </select>
-              </div>
-
-              <div class="form-group conditional-counter" id="heard-gospel-row" style="display: none;">
-                <label for="heard-gospel-count">How many heard the Gospel?</label>
-                <div class="number-input-control">
-                  <button type="button" class="number-stepper" data-number-step="-1" aria-label="Decrease heard the Gospel count">&#8592;</button>
-                  <input type="number" id="heard-gospel-count" min="1" step="1" value="1">
-                  <button type="button" class="number-stepper" data-number-step="1" aria-label="Increase heard the Gospel count">&#8594;</button>
-                </div>
-              </div>
-
-              <div class="form-group conditional-counter" id="professed-row" style="display: none;">
-                <label for="professed-count">How many professed?</label>
-                <div class="number-input-control">
-                  <button type="button" class="number-stepper" data-number-step="-1" aria-label="Decrease professed count">&#8592;</button>
-                  <input type="number" id="professed-count" min="1" step="1" value="1">
-                  <button type="button" class="number-stepper" data-number-step="1" aria-label="Increase professed count">&#8594;</button>
-                </div>
-              </div>
-
-              <div class="form-group">
-                <label for="chat-photo">Add Photo (Optional)</label>
-                <div class="photo-upload-row">
-                  <input type="file" id="chat-photo" accept="image/*">
-                  <button type="button" id="clear-chat-photo" class="btn-text small danger" style="display: none;">Delete Photo</button>
-                </div>
-                <input type="hidden" id="chat-photo-delete" value="false">
-              </div>
-
-              <div class="form-group">
-                <label for="chat-notes">Notes</label>
-                <textarea id="chat-notes" rows="3" placeholder="What did you discuss?"></textarea>
-              </div>
-
-              <button type="submit" class="btn primary">Save Log</button>
-            </form>
-          </div>
-
           <div class="card witnesses-today-card" id="witnesses-today-disclosure">
             <div class="witnesses-today-header">
               <div class="witnesses-today-title-group">
@@ -722,6 +741,8 @@
         </div>
         <div class="chat-details-grid">
           <div><span class="detail-label">Date</span><strong id="chat-details-date"></strong></div>
+          <div><span class="detail-label">Chat time</span><strong id="chat-details-time"></strong></div>
+          <div><span class="detail-label">Chat length</span><strong id="chat-details-length"></strong></div>
           <div><span class="detail-label">Location</span><strong id="chat-details-location"></strong></div>
           <div><span class="detail-label">Church</span><strong id="chat-details-church"></strong></div>
           <div><span class="detail-label">Progress</span><strong id="chat-details-progress"></strong></div>
@@ -756,6 +777,25 @@
           <div class="form-group">
             <label for="edit-chat-date">Date</label>
             <input type="date" id="edit-chat-date" required>
+          </div>
+          <div class="form-group-row">
+            <div class="form-group flex-1">
+              <label for="edit-chat-time">Chat time</label>
+              <input type="time" id="edit-chat-time">
+            </div>
+            <div class="form-group flex-1">
+              <label for="edit-chat-duration">Chat length</label>
+              <select id="edit-chat-duration">
+                <option value="">Not recorded</option>
+                <option value="under-10m">10 min</option>
+                <option value="10-20m">20 min</option>
+                <option value="about-30m">30 min</option>
+                <option value="about-45m">45 min</option>
+                <option value="about-1h">60 min</option>
+                <option value="about-1-5h">90 min</option>
+                <option value="90m-plus">90+ min</option>
+              </select>
+            </div>
           </div>
           <div class="form-group">
             <label for="edit-chat-location">Location</label>
@@ -1011,12 +1051,46 @@
       </div>
     </div>
 
+    <dialog id="chat-progress-picker" aria-labelledby="chat-progress-picker-title">
+      <div class="chat-progress-picker-heading">
+        <h2 id="chat-progress-picker-title">How far did the chat go?</h2>
+        <button type="button" class="chat-progress-picker-close" id="close-chat-progress-picker" aria-label="Cancel" title="Cancel">&times;</button>
+      </div>
+      <div class="chat-progress-options" role="group" aria-label="Conversation progress">
+        <button type="button" class="chat-progress-option" data-chat-progress-choice="0"><span class="chat-progress-option-number">0</span><span class="chat-progress-option-icon" aria-hidden="true">⏳</span><span class="chat-progress-option-label">No progress</span></button>
+        <button type="button" class="chat-progress-option" data-chat-progress-choice="1"><span class="chat-progress-option-number">1</span><span class="chat-progress-option-icon" aria-hidden="true">🌍</span><span class="chat-progress-option-label">During God's existence</span></button>
+        <button type="button" class="chat-progress-option" data-chat-progress-choice="2"><span class="chat-progress-option-number">2</span><span class="chat-progress-option-icon" aria-hidden="true">⚖️</span><span class="chat-progress-option-label">During law</span></button>
+        <button type="button" class="chat-progress-option" data-chat-progress-choice="3"><span class="chat-progress-option-number">3</span><span class="chat-progress-option-icon" aria-hidden="true">🧭</span><span class="chat-progress-option-label">During false ways</span></button>
+        <button type="button" class="chat-progress-option" data-chat-progress-choice="4"><span class="chat-progress-option-number">4</span><span class="chat-progress-option-icon" aria-hidden="true">✝️</span><span class="chat-progress-option-label">During gospel</span></button>
+        <button type="button" class="chat-progress-option" data-chat-progress-choice="5"><span class="chat-progress-option-number">5</span><span class="chat-progress-option-icon" aria-hidden="true">💬</span><span class="chat-progress-option-label">During checking questions</span></button>
+        <button type="button" class="chat-progress-option" data-chat-progress-choice="6"><span class="chat-progress-option-number">6</span><span class="chat-progress-option-icon" aria-hidden="true">✅</span><span class="chat-progress-option-label">Complete (not professing)</span></button>
+        <button type="button" class="chat-progress-option" data-chat-progress-choice="7"><span class="chat-progress-option-number">7</span><span class="chat-progress-option-icon" aria-hidden="true">🙌</span><span class="chat-progress-option-label">Complete (professed faith)</span></button>
+        <button type="button" class="chat-progress-option" data-chat-progress-choice="8"><span class="chat-progress-option-number">8</span><span class="chat-progress-option-icon" aria-hidden="true">😇</span><span class="chat-progress-option-label">Already a believer</span></button>
+      </div>
+    </dialog>
+    <dialog id="chat-date-time-picker" aria-labelledby="chat-date-time-picker-title">
+      <div class="chat-progress-picker-heading">
+        <h2 id="chat-date-time-picker-title">When was the chat?</h2>
+        <button type="button" class="chat-progress-picker-close" id="close-chat-date-time-picker" aria-label="Cancel" title="Cancel">&times;</button>
+      </div>
+      <form id="chat-date-time-editor-form" class="chat-date-time-editor">
+        <label for="chat-date-editor">Date</label>
+        <input type="date" id="chat-date-editor" required>
+        <label for="chat-time-editor">Time</label>
+        <input type="time" id="chat-time-editor" required>
+        <div class="chat-date-time-actions">
+          <button type="button" class="btn outline" id="cancel-chat-date-time">Cancel</button>
+          <button type="submit" class="btn primary">Apply</button>
+        </div>
+      </form>
+    </dialog>
+
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="supabase.js"></script>
   <script src="release-notes.js"></script>
-  <script src="app.js?v=32"></script>
+  <script src="app.js?v=35"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

@@ -106,6 +106,17 @@ let witnessTeamFilter = 'all-teams';
 let logScopeFilter = 'all-teams';
 let chatCalendarMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 let chatDateDefault = '';
+let chatTimeDefault = '';
+const chatLengthOptions = [
+  ['under-10m', '10 min'],
+  ['10-20m', '20 min'],
+  ['about-30m', '30 min'],
+  ['about-45m', '45 min'],
+  ['about-1h', '60 min'],
+  ['about-1-5h', '90 min'],
+  ['90m-plus', '90+ min']
+];
+const chatLengthLabels = new Map(chatLengthOptions);
 const chatReactionOptions = [
   { emoji: '❤️', name: 'Heart' },
   { emoji: '🔥', name: 'Fire' },
@@ -480,6 +491,8 @@ async function loadChatLogsFromSupabase() {
       groupName: log.group_name || log.groups?.name || getEffectiveGroupName(),
       name: log.person_name,
       date: log.log_date,
+      chatTime: log.chat_time ? String(log.chat_time).slice(0, 5) : '',
+      chatDuration: log.chat_duration || '',
       evangelists: log.evangelists || [],
       progress: log.progress || 0,
       heardGospelCount: log.heard_gospel_count || 0,
@@ -699,7 +712,10 @@ function ensureUserSession() {
   return true;
 }
 
-document.getElementById('chat-progress').addEventListener('change', () => syncLogCounters(false));
+document.getElementById('chat-progress').addEventListener('change', () => {
+  syncLogCounters(false);
+  updateChatProgressTrigger();
+});
 document.getElementById('edit-chat-progress').addEventListener('change', () => syncLogCounters(true));
 
 function handlePhotoDelete(isEdit = false) {
@@ -1321,9 +1337,21 @@ const tabBtns = document.querySelectorAll('.tab-btn');
 const tabContents = document.querySelectorAll('.tab-content');
 const moreMenuToggle = document.getElementById('more-menu-toggle');
 const moreMenu = document.getElementById('more-menu');
+const chatProgressPicker = document.getElementById('chat-progress-picker');
+const chatProgressSelect = document.getElementById('chat-progress');
+const chatProgressTrigger = document.getElementById('chat-progress-trigger');
+const chatProgressTriggerLabel = document.getElementById('chat-progress-trigger-label');
+const chatProgressOptions = Array.from(document.querySelectorAll('[data-chat-progress-choice]'));
+const chatDateTimePicker = document.getElementById('chat-date-time-picker');
+const chatDateTimeEditorForm = document.getElementById('chat-date-time-editor-form');
+const chatDateEditor = document.getElementById('chat-date-editor');
+const chatTimeEditor = document.getElementById('chat-time-editor');
+const chatDateTimeTrigger = document.getElementById('chat-date-time-trigger');
+const chatDurationSelect = document.getElementById('chat-duration');
+const chatDurationTrigger = document.getElementById('chat-duration-trigger');
+const chatDurationLabel = document.getElementById('chat-duration-label');
 
-// Keep the conversation form and team log in + Log while the dashboard cards
-// live on Home and the personal goal lives behind the Account menu item.
+// Keep dashboard summaries on Home, the personal goal on Account, and the full log on its own tab.
 const homeDashboardContent = document.getElementById('home-dashboard-content');
 ['witnesses-today-disclosure', 'witnesses-yesterday-disclosure',
   'team-achievements-card', 'chat-calendar-card'].forEach(id => {
@@ -1340,6 +1368,48 @@ if (teamLogDisclosure && fullChatLogSlot) {
   teamLogDisclosure.hidden = false;
   teamLogDisclosure.open = true;
 }
+updateChatProgressTrigger();
+renderChatDateTime();
+renderChatDuration();
+chatProgressTrigger.addEventListener('click', openChatProgressPicker);
+document.getElementById('close-chat-progress-picker').addEventListener('click', () => chatProgressPicker.close());
+chatProgressOptions.forEach(choice => {
+  choice.addEventListener('click', () => {
+    chatProgressSelect.value = choice.dataset.chatProgressChoice;
+    chatProgressSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    chatProgressPicker.close();
+    switchTab('tab-tracker');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    document.getElementById('chat-entry-title').focus({ preventScroll: true });
+  });
+});
+chatDateTimeTrigger.addEventListener('click', () => {
+  chatDateEditor.value = document.getElementById('chat-date').value;
+  chatTimeEditor.value = document.getElementById('chat-time').value;
+  chatDateTimePicker.showModal();
+});
+document.getElementById('close-chat-date-time-picker').addEventListener('click', () => chatDateTimePicker.close());
+document.getElementById('cancel-chat-date-time').addEventListener('click', () => chatDateTimePicker.close());
+chatDateTimeEditorForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (!chatDateTimeEditorForm.reportValidity()) return;
+
+  document.getElementById('chat-date').value = chatDateEditor.value;
+  document.getElementById('chat-time').value = chatTimeEditor.value;
+  renderChatDateTime();
+  autofillChatLocation();
+  chatDateTimePicker.close();
+  chatDateTimeTrigger.focus();
+});
+chatDurationTrigger.addEventListener('click', () => {
+  const currentIndex = chatLengthOptions.findIndex(([value]) => value === chatDurationSelect.value);
+  const next = chatLengthOptions[(currentIndex + 1) % chatLengthOptions.length];
+  chatDurationSelect.value = next[0];
+  renderChatDuration();
+});
+document.getElementById('choose-chat-photo').addEventListener('click', () => {
+  document.getElementById('chat-photo').click();
+});
 const teamStatsCard = document.getElementById('team-stats-card');
 const statsPanelSlot = document.getElementById('stats-panel-slot');
 const STAY_SIGNED_IN_KEY = 'evangelism_stay_signed_in';
@@ -1654,6 +1724,12 @@ async function showDashboard() {
 tabBtns.forEach(btn => {
   btn.addEventListener('click', () => {
     const tabId = btn.getAttribute('data-tab');
+    if (tabId === 'tab-tracker') {
+      if (moreMenu) moreMenu.hidden = true;
+      moreMenuToggle?.setAttribute('aria-expanded', 'false');
+      openChatProgressPicker();
+      return;
+    }
     switchTab(tabId);
     if (moreMenu) moreMenu.hidden = true;
     moreMenuToggle?.setAttribute('aria-expanded', 'false');
@@ -1737,6 +1813,53 @@ function switchTab(tabId) {
   if (activeContent) activeContent.classList.add('active');
 }
 
+function updateChatProgressTrigger() {
+  const selectedChoice = chatProgressOptions.find(choice => (
+    choice.dataset.chatProgressChoice === chatProgressSelect.value
+  ));
+  if (!selectedChoice) throw new Error(`Unknown chat progress value: ${chatProgressSelect.value}`);
+
+  const icon = selectedChoice.querySelector('.chat-progress-option-icon').textContent;
+  const label = selectedChoice.querySelector('.chat-progress-option-label').textContent;
+  chatProgressTriggerLabel.textContent = `${chatProgressSelect.value} ${icon} ${label}`;
+  chatProgressTrigger.setAttribute('aria-label', `Conversation progress: ${label}. Change progress`);
+}
+
+function formatChatTime(value) {
+  const [hours, minutes] = String(value || '').split(':').map(Number);
+  if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return '';
+  return new Date(2000, 0, 1, hours, minutes).toLocaleTimeString([], {
+    hour: 'numeric',
+    minute: '2-digit'
+  });
+}
+
+function renderChatDateTime() {
+  const date = document.getElementById('chat-date').value;
+  const time = document.getElementById('chat-time').value;
+  const dateLabel = date
+    ? new Date(`${date}T12:00:00`).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
+    : 'Choose date';
+  const timeLabel = formatChatTime(time) || 'Choose time';
+  document.getElementById('chat-date-value').textContent = dateLabel;
+  document.getElementById('chat-time-value').textContent = timeLabel;
+  chatDateTimeTrigger.setAttribute('aria-label', `Chat date and time: ${dateLabel}, ${timeLabel}. Edit date and time`);
+}
+
+function renderChatDuration() {
+  const label = chatLengthLabels.get(chatDurationSelect.value);
+  if (!label) throw new Error(`Unknown chat length value: ${chatDurationSelect.value}`);
+  chatDurationLabel.textContent = label;
+  chatDurationTrigger.setAttribute('aria-label', `Chat length: ${label}. Show next length`);
+}
+
+function openChatProgressPicker() {
+  chatProgressOptions.forEach(choice => {
+    choice.setAttribute('aria-pressed', String(choice.dataset.chatProgressChoice === chatProgressSelect.value));
+  });
+  if (!chatProgressPicker.open) chatProgressPicker.showModal();
+}
+
 function getEventNameForDate(date) {
   if (!date) return '';
 
@@ -1748,13 +1871,24 @@ function getEventNameForDate(date) {
 
 async function refreshChatDateDefault(force = false) {
   const dateInput = document.getElementById('chat-date');
-  if (!dateInput) return;
+  const timeInput = document.getElementById('chat-time');
+  if (!dateInput || !timeInput) return;
 
-  const today = formatDateForTimezone(new Date(), await getEffectiveGroupTimezone());
+  const timezone = await getEffectiveGroupTimezone();
+  const now = new Date();
+  const parts = getTimezoneDateParts(now, timezone);
+  const today = `${parts.year}-${parts.month}-${parts.day}`;
+  const roundedMinutes = Math.floor(Number(parts.minute) / 15) * 15;
+  const currentTime = `${parts.hour}:${String(roundedMinutes).padStart(2, '0')}`;
   if (force || !dateInput.value || dateInput.value === chatDateDefault) {
     dateInput.value = today;
     chatDateDefault = today;
   }
+  if (force || !timeInput.value || timeInput.value === chatTimeDefault) {
+    timeInput.value = currentTime;
+    chatTimeDefault = currentTime;
+  }
+  renderChatDateTime();
 }
 
 function autofillChatLocation(isEdit = false) {
@@ -2060,6 +2194,8 @@ document.getElementById('tracker-form').addEventListener('submit', async (e) => 
     groupName: targetGroup,
     name: document.getElementById('person-name').value,
     date: document.getElementById('chat-date').value,
+    chatTime: document.getElementById('chat-time').value,
+    chatDuration: document.getElementById('chat-duration').value,
     location: document.getElementById('chat-location').value,
     church: document.getElementById('chat-church').value.trim(),
     evangelists: resolveEvangelistIds([...selectedEvangelists, ...additionalEvangelists]),
@@ -2083,6 +2219,8 @@ document.getElementById('tracker-form').addEventListener('submit', async (e) => 
           author_id: newLog.authorId,
           person_name: newLog.name,
           log_date: newLog.date,
+          chat_time: newLog.chatTime || null,
+          chat_duration: newLog.chatDuration,
           evangelists: newLog.evangelists,
           progress: newLog.progress,
           heard_gospel_count: newLog.heardGospelCount,
@@ -2112,7 +2250,9 @@ document.getElementById('tracker-form').addEventListener('submit', async (e) => 
   renderChatLocationSuggestions(logs.filter(log => log.groupName === targetGroup));
 
   document.getElementById('tracker-form').reset();
+  updateChatProgressTrigger();
   await refreshChatDateDefault(true);
+  renderChatDuration();
   autofillChatLocation();
   document.getElementById('heard-gospel-count').value = 1;
   document.getElementById('professed-count').value = 1;
@@ -2226,6 +2366,10 @@ async function renderLogs(useCachedLogs = false) {
     const teamHtml = logScopeFilter === 'all-teams' && log.groupName
       ? `<div class="log-item-team">Team: ${escapeHtml(log.groupName)}</div>`
       : '';
+    const timeAndLength = [formatChatTime(log.chatTime), chatLengthLabels.get(log.chatDuration)]
+      .filter(Boolean)
+      .map(escapeHtml)
+      .join(' · ');
 
     li.innerHTML = `
       <div class="log-item-header">
@@ -2235,6 +2379,7 @@ async function renderLogs(useCachedLogs = false) {
       ${teamHtml}
       <div class="evangelist-tags">${tagsHtml}</div>
       ${log.location ? `<div class="log-item-location">${escapeHtml(log.location)}</div>` : ''}
+      ${timeAndLength ? `<div class="log-item-location chat-time-length">${timeAndLength}</div>` : ''}
       ${log.church ? `<div class="log-item-location"><strong>Church:</strong> ${escapeHtml(log.church)}</div>` : ''}
       ${progressHtml}
       ${photoHtml}
@@ -2327,6 +2472,8 @@ window.openChatDetails = function(logId, logDetails = null) {
 
   document.getElementById('chat-details-title').textContent = log.name || 'Conversation Details';
   document.getElementById('chat-details-date').textContent = log.date || 'Not provided';
+  document.getElementById('chat-details-time').textContent = formatChatTime(log.chatTime) || 'Not recorded';
+  document.getElementById('chat-details-length').textContent = chatLengthLabels.get(log.chatDuration) || 'Not recorded';
   document.getElementById('chat-details-location').textContent = log.location || 'Not provided';
   document.getElementById('chat-details-church').textContent = log.church || 'Not provided';
   document.getElementById('chat-details-progress').textContent = `${getProgressSymbol(log.progress)} ${getProgressLabel(log.progress)}`;
@@ -2454,6 +2601,8 @@ window.openEditModal = function(logId) {
   document.getElementById('edit-log-id').value = log.id;
   document.getElementById('edit-person-name').value = log.name;
   document.getElementById('edit-chat-date').value = log.date;
+  document.getElementById('edit-chat-time').value = log.chatTime || '';
+  document.getElementById('edit-chat-duration').value = log.chatDuration || '';
   document.getElementById('edit-chat-location').value = log.location || '';
   document.getElementById('edit-chat-church').value = log.church || '';
   document.getElementById('edit-chat-progress').value = String(log.progress || 0);
@@ -2511,6 +2660,8 @@ document.getElementById('edit-tracker-form').addEventListener('submit', async (e
 
     logs[index].name = document.getElementById('edit-person-name').value;
     logs[index].date = document.getElementById('edit-chat-date').value;
+    logs[index].chatTime = document.getElementById('edit-chat-time').value;
+    logs[index].chatDuration = document.getElementById('edit-chat-duration').value;
     logs[index].location = document.getElementById('edit-chat-location').value;
     logs[index].church = document.getElementById('edit-chat-church').value.trim();
     logs[index].notes = document.getElementById('edit-chat-notes').value;
@@ -2533,6 +2684,8 @@ document.getElementById('edit-tracker-form').addEventListener('submit', async (e
           .update({
             person_name: logs[index].name,
             log_date: logs[index].date,
+            chat_time: logs[index].chatTime || null,
+            chat_duration: logs[index].chatDuration || null,
             notes: logs[index].notes,
             location: logs[index].location,
             church: logs[index].church,
@@ -4323,9 +4476,9 @@ async function exportChatCsv() {
   const rows = logs.filter(log => currentUser.role === 'super_admin'
     ? log.groupName === targetGroup
     : log.groupName === currentUser.groupName);
-  const headers = ['Date', 'Person', 'Location', 'Church', 'Progress', 'Heard Gospel', 'Professions', 'Witnesses', 'Notes'];
+  const headers = ['Date', 'Chat time', 'Chat length', 'Person', 'Location', 'Church', 'Progress', 'Heard Gospel', 'Professions', 'Witnesses', 'Notes'];
   const csv = [headers, ...rows.map(log => [
-    log.date, log.name, log.location, log.church, getProgressLabel(log.progress),
+    log.date, formatChatTime(log.chatTime), chatLengthLabels.get(log.chatDuration) || '', log.name, log.location, log.church, getProgressLabel(log.progress),
     log.heardGospelCount || 0, log.professedCount || 0, getEvangelistNames(log.evangelists).join(', '), log.notes
   ])].map(row => row.map(csvCell).join(',')).join('\r\n');
   const blob = new Blob([`\ufeff${csv}`], { type: 'text/csv;charset=utf-8' });
@@ -4650,6 +4803,8 @@ function mapRecentWitnessChat(chat) {
     groupName: chat.group_name || '',
     name: chat.person_name || '',
     date: chat.log_date || '',
+    chatTime: chat.chat_time ? String(chat.chat_time).slice(0, 5) : '',
+    chatDuration: chat.chat_duration || '',
     evangelists: getEvangelistNames(chat.evangelists || []),
     progress: chat.progress || 0,
     heardGospelCount: chat.heard_gospel_count || 0,
@@ -4701,7 +4856,7 @@ async function renderWitnessesToday(period = 'today') {
   const title = isToday ? "Today's Chats" : "Yesterday's Chats";
   const summary = document.getElementById(`witnesses-${suffix}-summary`);
   const list = document.getElementById(`witnesses-${suffix}-list`);
-  summary.textContent = "Who's Been Witnessing Today? (…)";
+  summary.textContent = `${title} (Loading...)`;
   list.innerHTML = '<li class="empty-state">Loading recent activity...</li>';
 
   try {
@@ -4840,7 +4995,7 @@ async function renderWitnessesToday(period = 'today') {
     });
   } catch (error) {
     console.warn('Unable to load recent witness activity:', error);
-    summary.textContent = "Who's Been Witnessing Today? (—)";
+    summary.textContent = `${title} (Unavailable)`;
     list.innerHTML = '<li class="empty-state">Recent witness activity is unavailable. Please try again.</li>';
   }
 }

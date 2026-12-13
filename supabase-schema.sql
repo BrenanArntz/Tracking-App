@@ -67,6 +67,8 @@ CREATE TABLE IF NOT EXISTS chat_logs (
   author_id TEXT REFERENCES users(auth_user_id) ON DELETE SET NULL,
   person_name TEXT NOT NULL,
   log_date DATE NOT NULL,
+  chat_time TIME,
+  chat_duration TEXT,
   evangelists TEXT[] NOT NULL DEFAULT '{}',
   progress INTEGER NOT NULL DEFAULT 0,
   heard_gospel_count INTEGER NOT NULL DEFAULT 0,
@@ -78,6 +80,9 @@ CREATE TABLE IF NOT EXISTS chat_logs (
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+ALTER TABLE public.chat_logs ADD COLUMN IF NOT EXISTS chat_time TIME;
+ALTER TABLE public.chat_logs ADD COLUMN IF NOT EXISTS chat_duration TEXT;
 
 UPDATE public.chat_logs AS chat
 SET evangelists = ARRAY(
@@ -678,6 +683,8 @@ RETURNS TABLE(
   group_name TEXT,
   person_name TEXT,
   log_date DATE,
+  chat_time TIME,
+  chat_duration TEXT,
   evangelists TEXT[],
   progress INTEGER,
   heard_gospel_count INTEGER,
@@ -700,6 +707,8 @@ AS $$
     groups.name,
     chat_logs.person_name,
     chat_logs.log_date,
+    chat_logs.chat_time,
+    chat_logs.chat_duration,
     ARRAY(
       SELECT COALESCE(
         (
@@ -740,7 +749,7 @@ CREATE FUNCTION public.recent_group_witness_chats_window(
 )
 RETURNS TABLE(
   id TEXT, author_id TEXT, author_name TEXT, group_name TEXT, person_name TEXT,
-  log_date DATE, evangelists TEXT[], progress INTEGER, heard_gospel_count INTEGER,
+  log_date DATE, chat_time TIME, chat_duration TEXT, evangelists TEXT[], progress INTEGER, heard_gospel_count INTEGER,
   professed_count INTEGER, notes TEXT, location TEXT, church TEXT, photo_url TEXT,
   created_at TIMESTAMPTZ
 )
@@ -750,7 +759,7 @@ SET search_path = ''
 STABLE
 AS $$
   SELECT chat_logs.id, chat_logs.author_id, COALESCE(users.full_name, ''), groups.name,
-    chat_logs.person_name, chat_logs.log_date,
+    chat_logs.person_name, chat_logs.log_date, chat_logs.chat_time, chat_logs.chat_duration,
     ARRAY(SELECT COALESCE((SELECT participant_user.full_name FROM public.users AS participant_user
       WHERE participant_user.auth_user_id = participant.value LIMIT 1), participant.value)
       FROM UNNEST(chat_logs.evangelists) WITH ORDINALITY AS participant(value, ordinal)
@@ -789,7 +798,7 @@ DROP FUNCTION IF EXISTS public.all_chat_logs_for_dashboard();
 CREATE FUNCTION public.all_chat_logs_for_dashboard()
 RETURNS TABLE(
   id TEXT, author_id TEXT, author_name TEXT, group_name TEXT, person_name TEXT,
-  log_date DATE, evangelists TEXT[], progress INTEGER, heard_gospel_count INTEGER,
+  log_date DATE, chat_time TIME, chat_duration TEXT, evangelists TEXT[], progress INTEGER, heard_gospel_count INTEGER,
   professed_count INTEGER, notes TEXT, location TEXT, church TEXT, photo_url TEXT,
   created_at TIMESTAMPTZ
 )
@@ -799,7 +808,8 @@ SET search_path = ''
 STABLE
 AS $$
   SELECT chat_logs.id, chat_logs.author_id, COALESCE(users.full_name, ''), groups.name,
-    chat_logs.person_name, chat_logs.log_date, chat_logs.evangelists, chat_logs.progress,
+    chat_logs.person_name, chat_logs.log_date, chat_logs.chat_time, chat_logs.chat_duration,
+    chat_logs.evangelists, chat_logs.progress,
     chat_logs.heard_gospel_count, chat_logs.professed_count, chat_logs.notes,
     chat_logs.location, chat_logs.church, chat_logs.photo_url, chat_logs.created_at
   FROM public.chat_logs AS chat_logs
