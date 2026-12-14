@@ -82,6 +82,20 @@ function timezoneOffsetMilliseconds(date, timezone) {
   return asUTC - date.getTime();
 }
 
+function eventTimezoneLabel(date, eventTimezone, viewerTimezone) {
+  if (eventTimezone === viewerTimezone) return '';
+
+  const zoneName = (timeZone, timeZoneName, locale) => new Intl.DateTimeFormat(locale, {
+    timeZone, timeZoneName
+  }).formatToParts(date).find(part => part.type === 'timeZoneName')?.value;
+
+  // City IDs such as Detroit and New York can represent the same time zone.
+  if (zoneName(eventTimezone, 'longGeneric', 'en-US') === zoneName(viewerTimezone, 'longGeneric', 'en-US')
+    && timezoneOffsetMilliseconds(date, eventTimezone) === timezoneOffsetMilliseconds(date, viewerTimezone)) return '';
+
+  return zoneName(eventTimezone, 'short');
+}
+
 function localDateTimeToUTC(value, timezone) {
   const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
   if (!match) return new Date(value).toISOString();
@@ -198,7 +212,7 @@ function refreshUpcomingEventBadge(now) {
 
   if (userId && document.getElementById('upcoming-event-badge-setting').checked) {
     const group = getEffectiveGroupName();
-    const events = [...getStoredArray('evangelism_events'), ...eventBadgePreviewEvents];
+    const events = [...getStoredArray(eventCacheKey()), ...eventBadgePreviewEvents];
     // Use the whole group's list so filtering Events does not hide the badge.
     for (const event of events) {
       if (event.groupName !== group || /^cancel/i.test(event.status || '')
@@ -238,9 +252,11 @@ let eventFilterIndex = 0;
 let eventUrgencyTimer = null;
 const pendingEventRsvpsKey = 'evangelism_pending_event_rsvps';
 let eventRsvpSyncPromise = null;
+let eventRsvpRevision = 0;
 let eventCalendarMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 let eventCalendarDate = new Date().toISOString().slice(0, 10);
 let eventCalendarRefreshVersion = 0;
+let eventAudienceCatalog = null;
 let eventCalendarTimezone = null;
 let dashboardSelectedTeams = null;
 let dashboardAvailableTeams = [];
@@ -274,6 +290,7 @@ const logViewState = {
   limit: 20
 };
 let logRenderVersion = 0;
+const deletedChatIds = new Set();
 
 function getReleaseNotesSeenKey(version) {
   return `${releaseNotesSeenKeyPrefix}:${currentUser.authUserId}:${version}`;
@@ -295,9 +312,11 @@ function parseReleaseDate(value) {
   return date;
 }
 
+const releaseNotesDialog = document.getElementById('release-notes-modal');
+
 function showReleaseNotesIfNeeded() {
   const release = window.TRACKING_APP_CHANGELOG;
-  if (!currentUser || !release || !release.version
+  if (releaseNotesDialog.open || !currentUser || !release || !release.version
     || !Array.isArray(release.changes) || release.changes.length === 0) return;
 
   const releaseDate = parseReleaseDate(release.releaseDate);
@@ -314,7 +333,8 @@ function showReleaseNotesIfNeeded() {
     .filter(change => typeof change === 'string')
     .map(change => change.trim())
     .filter(Boolean);
-  if (!changes.length || localStorage.getItem(getReleaseNotesSeenKey(release.version)) === 'true') return;
+  const seenKey = getReleaseNotesSeenKey(release.version);
+  if (!changes.length || localStorage.getItem(seenKey) === 'true') return;
 
   document.getElementById('release-notes-title').textContent = release.title || "What's new";
   document.getElementById('release-notes-version').textContent = `Version ${release.version}`;
@@ -326,28 +346,12 @@ function showReleaseNotesIfNeeded() {
     list.appendChild(item);
   });
 
-  const modal = document.getElementById('release-notes-modal');
-  modal.classList.add('active');
-  modal.setAttribute('aria-hidden', 'false');
-  document.getElementById('release-notes-dismiss').focus();
+  releaseNotesDialog.showModal();
+  list.parentElement.scrollTop = 0;
+  releaseNotesDialog.addEventListener('close', () => {
+    localStorage.setItem(seenKey, 'true');
+  }, { once: true });
 }
-
-function dismissReleaseNotes() {
-  const release = window.TRACKING_APP_CHANGELOG;
-  if (currentUser && release && release.version) {
-    localStorage.setItem(getReleaseNotesSeenKey(release.version), 'true');
-  }
-  const modal = document.getElementById('release-notes-modal');
-  modal.classList.remove('active');
-  modal.setAttribute('aria-hidden', 'true');
-}
-
-document.getElementById('release-notes-dismiss').addEventListener('click', dismissReleaseNotes);
-document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && document.getElementById('release-notes-modal').classList.contains('active')) {
-    dismissReleaseNotes();
-  }
-});
 
 document.getElementById('team-log-disclosure').addEventListener('toggle', event => {
   if (event.target.open) {
@@ -538,6 +542,11 @@ function setChatLogBackLink(entryPoint) {
   back.textContent = fromStats ? '← Back to Stats' : '← Back to Home';
 }
 
+// A shared device can cache outings for multiple accounts with different audiences.
+function eventCacheKey() {
+  return currentUser?.authUserId ? `evangelism_events:${currentUser.authUserId}` : 'evangelism_events';
+}
+
 function getStoredArray(key) {
   try {
     const value = localStorage.getItem(key);
@@ -667,7 +676,7 @@ async function loadChatLogsFromSupabase() {
       return getStoredArray('evangelism_logs');
     }
 
-    const mapped = data.map(log => ({
+    const mapped = data.filter(log => !deletedChatIds.has(String(log.id))).map(log => ({
       id: log.id,
       groupId: log.group_id || '',
       authorId: log.author_id,
@@ -719,18 +728,63 @@ function setEventLoadStatus(message, { retryable = false } = {}) {
 }
 
 function showEventLoadFallbackStatus() {
-  const hasCachedEvents = getStoredArray('evangelism_events').some(event => event.groupName === getEffectiveGroupName());
+  const hasCachedEvents = getStoredArray(eventCacheKey()).some(event => event.groupName === getEffectiveGroupName());
   if (hasCachedEvents) setEventLoadStatus('');
   else setEventLoadStatus('Live events could not be loaded. Check your connection and retry.', { retryable: true });
 }
 
+function applyPendingEventRsvps(events) {
+  const eventsById = new Map(events.map(event => [String(event.id), event]));
+  for (const { eventId, userId, response } of readPendingEventRsvps()) {
+    const event = eventsById.get(String(eventId));
+    if (event && String(userId) === String(currentUser?.authUserId)) event.rsvps[userId] = response;
+  }
+}
+
 async function loadEventsFromSupabase(groupTimezone, isCurrent) {
   const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
-  if (!supabase) return getStoredArray('evangelism_events');
+  if (!supabase) return getStoredArray(eventCacheKey());
 
   try {
     const groupId = await getEffectiveGroupIdAsync();
     if (!isCurrent()) return [];
+
+    // Hosted deployments grant access through the event catalog. It includes
+    // attendees from invited teams without exposing their account identifiers.
+    const { data: catalog, error: catalogError } = await supabase.rpc('gowitness_event_catalog');
+    if (!isCurrent()) return [];
+    if (!catalogError && Array.isArray(catalog?.events)) {
+      const groupName = getEffectiveGroupName();
+      const userId = currentUser?.authUserId;
+      eventAudienceCatalog = catalog.audience_rules
+        ? { primary_team_id: catalog.primary_team_id, teams: catalog.teams, userId } : null;
+      refreshEventCreateButton();
+      const events = catalog.events.filter(event => (catalog.audience_rules && currentUser?.role !== 'super_admin')
+        || event.group_id === groupId || event.team_ids?.includes(groupId) || event.audience_mode === 'everyone')
+        .map(event => {
+          const ownRsvp = event.rsvps.find(response => response.mine);
+          return {
+            id: String(event.id), groupName, groupId: event.group_id, teamIds: event.team_ids,
+            organizerTeamName: event.organizer_team_name, audienceMode: event.audience_mode,
+            title: event.title, organizer: event.organizer_name || '', datetime: event.event_datetime,
+            timezone: event.event_timezone || groupTimezone, endDate: event.end_date || '',
+            status: event.status || 'Confirmed', location: event.location || '', address: event.address || '',
+            description: event.description || '', instructions: event.instructions || '',
+            canEdit: event.can_edit, canRsvp: event.can_rsvp,
+            rsvps: ownRsvp ? { [userId]: ownRsvp.response } : {},
+            sharedRsvps: event.rsvps.filter(response => !response.mine)
+          };
+        });
+      applyPendingEventRsvps(events);
+      setEventLoadStatus('');
+      localStorage.setItem(eventCacheKey(), JSON.stringify(events));
+      return events;
+    }
+    if (catalogError?.code !== 'PGRST202') throw catalogError || new Error('The event catalog returned no event list.');
+    eventAudienceCatalog = null;
+    refreshEventCreateButton();
+
+    // Keep support for older installations that still use direct table access.
     const requiredColumns = 'id, group_id, title, event_datetime, event_timezone, status, location, description';
     const detailsColumns = 'end_date, address, instructions';
     let includeDetails = true;
@@ -754,23 +808,15 @@ async function loadEventsFromSupabase(groupTimezone, isCurrent) {
     if (eventsError || !eventsData) {
       console.warn('Supabase events query failed:', eventsError ? eventsError.message : 'No data returned.');
       showEventLoadFallbackStatus();
-      return getStoredArray('evangelism_events');
+      return getStoredArray(eventCacheKey());
     }
     eventDetailsSchemaAvailable = includeDetails;
     const loadStatus = document.getElementById('event-load-status');
 
     const eventIds = eventsData.map(e => String(e.id));
-    let rsvpsByEvent = {};
-    // Preserve the signed-in user's last local choice if RSVP reads are
-    // temporarily unavailable; the server remains authoritative when it can
-    // return a row.
-    const cachedEvents = getStoredArray('evangelism_events');
-    cachedEvents.forEach(event => {
-      const ownResponse = event.rsvps?.[currentUser?.authUserId];
-      if (ownResponse && eventIds.includes(String(event.id))) {
-        rsvpsByEvent[String(event.id)] = { [currentUser.authUserId]: ownResponse };
-      }
-    });
+    const rsvpsByEvent = {};
+    const cachedEvents = getStoredArray(eventCacheKey());
+    let rsvpsFailed = false;
 
     if (eventIds.length > 0) {
       const { data: rsvpsData, error: rsvpsError } = await supabase
@@ -786,16 +832,15 @@ async function loadEventsFromSupabase(groupTimezone, isCurrent) {
           }
           rsvpsByEvent[r.event_id][r.user_id] = r.response;
         });
+      } else {
+        rsvpsFailed = true;
+        for (const event of cachedEvents) {
+          if (event.groupName === getEffectiveGroupName() && eventIds.includes(String(event.id))) {
+            rsvpsByEvent[event.id] = event.rsvps || {};
+          }
+        }
       }
     }
-
-    readPendingEventRsvps()
-      .filter(rsvp => String(rsvp.userId) === String(currentUser?.authUserId)
-        && eventIds.includes(String(rsvp.eventId)))
-      .forEach(rsvp => {
-        if (!rsvpsByEvent[rsvp.eventId]) rsvpsByEvent[rsvp.eventId] = {};
-        rsvpsByEvent[rsvp.eventId][rsvp.userId] = rsvp.response;
-      });
 
     const cachedById = new Map(cachedEvents.map(event => [String(event.id), event]));
     const mapped = eventsData.map(event => ({
@@ -814,7 +859,10 @@ async function loadEventsFromSupabase(groupTimezone, isCurrent) {
       rsvps: rsvpsByEvent[String(event.id)] || {}
     }));
 
-    if (loadStatus) {
+    applyPendingEventRsvps(mapped);
+    if (rsvpsFailed) {
+      setEventLoadStatus('Could not refresh RSVPs.', { retryable: true });
+    } else if (loadStatus) {
       const detailsNeedMigration = eventDetailsSchemaAvailable === false
         && mapped.some(event => event.address || event.instructions || event.endDate);
       if (detailsNeedMigration) {
@@ -824,13 +872,13 @@ async function loadEventsFromSupabase(groupTimezone, isCurrent) {
       }
     }
 
-    localStorage.setItem('evangelism_events', JSON.stringify(mapped));
+    localStorage.setItem(eventCacheKey(), JSON.stringify(mapped));
     return mapped;
   } catch (error) {
     if (!isCurrent()) return [];
     console.warn('Unable to load events from Supabase, using localStorage fallback.', error);
     showEventLoadFallbackStatus();
-    return getStoredArray('evangelism_events');
+    return getStoredArray(eventCacheKey());
   }
 }
 
@@ -854,6 +902,7 @@ function queueEventRsvp(eventId, userId, response) {
     && String(item.userId) === String(userId)));
   next.push({ eventId: String(eventId), userId: String(userId), response, updatedAt });
   savePendingEventRsvps(next);
+  eventRsvpRevision++;
 }
 
 async function syncPendingEventRsvps() {
@@ -861,40 +910,34 @@ async function syncPendingEventRsvps() {
   eventRsvpSyncPromise = (async () => {
     const userId = currentUser?.authUserId;
     if (!userId) return false;
-    let pending = readPendingEventRsvps().filter(item => String(item.userId) === String(userId));
-    if (!pending.length) return false;
+    const nextResponse = () => readPendingEventRsvps().find(item => String(item.userId) === String(userId));
+    if (!nextResponse()) return false;
 
     const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
     if (!supabase || navigator.onLine === false) return false;
 
-    try {
-      while (pending.length) {
-        const item = pending[0];
-        const latest = readPendingEventRsvps().find(candidate => (
-          String(candidate.eventId) === String(item.eventId)
-          && String(candidate.userId) === String(item.userId)
-        ));
-        if (!latest) {
-          pending = readPendingEventRsvps().filter(candidate => String(candidate.userId) === String(userId));
-          continue;
-        }
-
-        // This security-definer RPC validates the user's access to the event,
-        // including linked teams, and upserts by the unique event/user pair.
-        const { error } = await supabase.rpc('gowitness_event_rsvp', {
+    const drain = async () => {
+      let synced = false;
+      let latest = nextResponse();
+      while (latest && userId === currentUser?.authUserId) {
+        let { error } = await supabase.rpc('gowitness_event_rsvp', {
           p_event_id: latest.eventId,
           p_response: latest.response
         });
-        if (error) throw error;
-
-        const cachedEvents = getStoredArray('evangelism_events');
-        const cachedEvent = cachedEvents.find(event => String(event.id) === String(latest.eventId));
-        if (cachedEvent) {
-          cachedEvent.rsvps = cachedEvent.rsvps || {};
-          cachedEvent.rsvps[latest.userId] = latest.response;
-          localStorage.setItem('evangelism_events', JSON.stringify(cachedEvents));
+        if (error?.code === 'PGRST202' && userId === currentUser?.authUserId) {
+          // Older deployments use table RLS and the same unique event/user pair.
+          const update = () => supabase.from('event_rsvps').update({ response: latest.response })
+            .eq('event_id', latest.eventId).eq('user_id', userId).select('id').maybeSingle();
+          const existing = await update();
+          error = existing.error;
+          if (!error && !existing.data && userId === currentUser?.authUserId) {
+            ({ error } = await supabase.from('event_rsvps').insert({
+              id: crypto.randomUUID(), event_id: latest.eventId, user_id: userId, response: latest.response
+            }));
+            if (error?.code === '23505') ({ error } = await update());
+          }
         }
-
+        if (error) throw error;
         const remaining = readPendingEventRsvps().filter(candidate => !(
           String(candidate.eventId) === String(latest.eventId)
           && String(candidate.userId) === String(latest.userId)
@@ -902,10 +945,28 @@ async function syncPendingEventRsvps() {
           && candidate.response === latest.response
         ));
         savePendingEventRsvps(remaining);
-        pending = remaining.filter(candidate => String(candidate.userId) === String(userId));
+        eventRsvpRevision++;
+        synced = true;
+        if (userId === currentUser?.authUserId) {
+          const cachedEvents = getStoredArray(eventCacheKey());
+          const cachedEvent = cachedEvents.find(event => String(event.id) === String(latest.eventId));
+          if (cachedEvent) {
+            cachedEvent.rsvps[latest.userId] = latest.response;
+            applyPendingEventRsvps(cachedEvents);
+            localStorage.setItem(eventCacheKey(), JSON.stringify(cachedEvents));
+            const card = [...document.querySelectorAll('#calendar-event-list .event-card')]
+              .find(item => item.dataset.eventId === cachedEvent.id);
+            if (card) updateEventCardRsvp(card, cachedEvent, getStoredArray('evangelism_team'));
+          }
+        }
+        latest = nextResponse();
       }
+      return synced;
+    };
 
-      return true;
+    try {
+      if (navigator.locks) return await navigator.locks.request(`gowitness-rsvp:${userId}`, drain);
+      return await drain();
     } catch (error) {
       console.warn('Pending RSVP could not sync:', error.message);
       return false;
@@ -1087,17 +1148,6 @@ function handlePhotoDelete(isEdit = false) {
     previewImage.src = '';
   }
 
-  if (isEdit) {
-    const logId = String(document.getElementById('edit-log-id').value || '');
-    if (logId) {
-      const logs = getStoredArray('evangelism_logs');
-      const index = logs.findIndex(log => String(log.id) === logId);
-      if (index !== -1) {
-        logs[index].photo = '';
-        localStorage.setItem('evangelism_logs', JSON.stringify(logs));
-      }
-    }
-  }
 }
 
 function bindPhotoControls() {
@@ -1764,7 +1814,6 @@ const groupBadge = document.getElementById('group-badge');
 
 const navTeamTab = document.getElementById('nav-team-tab');
 const navAdminTab = document.getElementById('nav-admin-tab');
-const navOwnerOperationsTab = document.getElementById('nav-owner-operations-tab');
 const tabBtns = document.querySelectorAll('.tab-btn');
 const tabContents = document.querySelectorAll('.tab-content');
 const moreMenuToggle = document.getElementById('more-menu-toggle');
@@ -2427,6 +2476,7 @@ async function showDashboard() {
     return;
   }
 
+  restoreAppearance(currentUser.authUserId);
   authScreen.classList.remove('active');
   dashboardScreen.classList.add('active');
 
@@ -2455,10 +2505,9 @@ async function showDashboard() {
   // Nav Visibility
   navTeamTab.style.display = 'inline-block';
   navAdminTab.style.display = isSuper ? 'inline-block' : 'none';
-  if (navOwnerOperationsTab) navOwnerOperationsTab.hidden = !isSuper;
 
   // Form Visibilities
-  document.getElementById('open-event-form-layout').hidden = !isLeader;
+  refreshEventCreateButton();
   document.getElementById('add-resource-card').style.display = isLeader ? 'block' : 'none';
   document.getElementById('resource-default-row').style.display = isSuper ? 'inline-flex' : 'none';
   document.getElementById('edit-resource-default-row').style.display = isSuper ? 'inline-flex' : 'none';
@@ -2504,7 +2553,6 @@ async function showDashboard() {
 tabBtns.forEach(btn => {
   btn.addEventListener('click', () => {
     const tabId = btn.getAttribute('data-tab');
-    if (tabId === 'tab-owner-operations' && currentUser?.role !== 'super_admin') return;
     if (tabId === 'tab-tracker') {
       if (moreMenu?.open) moreMenu.close();
       openChatProgressPicker();
@@ -2512,7 +2560,6 @@ tabBtns.forEach(btn => {
     }
     switchTab(tabId);
     if (tabId === 'tab-whats-new') renderChangeLog();
-    if (tabId === 'tab-owner-operations') renderOwnerOperations();
     if (moreMenu?.open) moreMenu.close();
     if (tabId === 'tab-team' && currentUser) {
       renderTeam();
@@ -2588,7 +2635,7 @@ document.addEventListener('click', (event) => {
 });
 
 function switchTab(tabId) {
-  if (tabId === 'tab-owner-operations' && currentUser?.role !== 'super_admin') return;
+  if (tabId === 'tab-admin' && currentUser?.role !== 'super_admin') return;
   tabBtns.forEach(b => b.classList.remove('active'));
   tabContents.forEach(c => c.classList.remove('active'));
 
@@ -2601,6 +2648,8 @@ function switchTab(tabId) {
   if (tabId === 'tab-tracker') autofillChatLocation();
   else showChurchSuggestions(false);
   if (tabId === 'tab-account') renderAccountTab();
+  if (tabId === 'tab-admin') renderOwnerOperations();
+  if (tabId === 'tab-calendar' && currentUser) void renderCalendar();
 }
 
 function renderChangeLog() {
@@ -3240,28 +3289,49 @@ document.getElementById('profile-form')?.addEventListener('submit', async event 
   });
   document.getElementById('cancel-personal-goal')?.addEventListener('click', () => personalGoalDialog?.close());
 
-  const applyAppearance = (theme) => {
-    const isDark = theme === 'dark' || theme === 'prototype';
-    document.documentElement.dataset.theme = isDark ? 'dark' : 'source';
-    localStorage.setItem('evangelism_theme', isDark ? 'dark' : 'light');
-    const cycleBtn = document.getElementById('cycle-appearance');
-    if (cycleBtn) {
-      const label = isDark ? 'Switch to light mode' : 'Switch to dark mode';
-      cycleBtn.querySelector('use')?.setAttribute('href', isDark ? '#sun-icon' : '#moon-icon');
-      cycleBtn.setAttribute('aria-label', label);
-      cycleBtn.title = label;
-    }
-  };
-
-  const savedTheme = localStorage.getItem('evangelism_theme');
-  applyAppearance(savedTheme === 'prototype' || savedTheme === 'dark' ? 'dark' : 'light');
-
-  const toggleTheme = () => {
-    const isDark = document.documentElement.dataset.theme === 'dark';
-    applyAppearance(isDark ? 'light' : 'dark');
-  };
-  document.getElementById('cycle-appearance')?.addEventListener('click', toggleTheme);
 })();
+
+const appearances = [
+  { theme: 'light', name: 'Light', icon: '#sun-icon' },
+  { theme: 'dark', name: 'Dark', icon: '#moon-icon' },
+  { theme: 'classic', name: 'Classic Dark', icon: '#classic-dark-icon' }
+];
+const appearanceButton = document.getElementById('cycle-appearance');
+const appearanceIcon = appearanceButton.querySelector('use');
+const appearanceStorageKey = 'evangelism_theme';
+let appearanceIndex = 0;
+
+function renderAppearance() {
+  const { theme, name } = appearances[appearanceIndex];
+  const next = appearances[(appearanceIndex + 1) % appearances.length];
+  const root = document.documentElement;
+  root.dataset.theme = theme;
+  document.querySelector('meta[name="theme-color"]')
+    ?.setAttribute('content', getComputedStyle(root).getPropertyValue('--wash').trim());
+  appearanceIcon.setAttribute('href', next.icon);
+  const description = `${name} theme. Switch to ${next.name}.`;
+  appearanceButton.setAttribute('aria-label', description);
+  appearanceButton.title = description;
+}
+
+function restoreAppearance(accountId) {
+  const accountKey = accountId ? `${appearanceStorageKey}:${accountId}` : '';
+  const saved = (accountKey && localStorage.getItem(accountKey)) || localStorage.getItem(appearanceStorageKey);
+  const theme = saved === 'prototype' ? 'dark' : saved;
+  appearanceIndex = Math.max(0, appearances.findIndex(appearance => appearance.theme === theme));
+  renderAppearance();
+  if (accountKey) localStorage.setItem(accountKey, appearances[appearanceIndex].theme);
+  localStorage.setItem(appearanceStorageKey, appearances[appearanceIndex].theme);
+}
+
+restoreAppearance();
+appearanceButton.addEventListener('click', () => {
+  appearanceIndex = (appearanceIndex + 1) % appearances.length;
+  renderAppearance();
+  const { theme } = appearances[appearanceIndex];
+  localStorage.setItem(appearanceStorageKey, theme);
+  if (currentUser?.authUserId) localStorage.setItem(`${appearanceStorageKey}:${currentUser.authUserId}`, theme);
+});
 
 function updateChatProgressTrigger() {
   const selectedChoice = chatProgressOptions.find(choice => (
@@ -3429,7 +3499,7 @@ function autofillChatLocation() {
   if (chatLocationEdited || !currentUser) return;
   const group = getEffectiveGroupName();
   const timezone = chatDateDefaultTimezone || getBrowserTimezone();
-  const eventLocation = eventLocationForChat(getStoredArray('evangelism_events'), {
+  const eventLocation = eventLocationForChat(getStoredArray(eventCacheKey()), {
     group, timezone, userId: currentUser.authUserId,
     date: document.getElementById('chat-date').value,
     time: document.getElementById('chat-time').value
@@ -3587,7 +3657,7 @@ document.getElementById('chat-date').addEventListener('change', () => autofillCh
 document.getElementById('edit-chat-date').addEventListener('change', event => {
   const date = event.target.value;
   if (!date) return;
-  const matchingEvent = getStoredArray('evangelism_events').find(item => (
+  const matchingEvent = getStoredArray(eventCacheKey()).find(item => (
     item.groupName === getEffectiveGroupName() && !eventIsCanceled(item) && item.datetime
     && formatDateForTimezone(new Date(item.datetime), item.timezone || getBrowserTimezone()) === date
   ));
@@ -3603,7 +3673,11 @@ document.getElementById('show-edit-additional-evangelists').addEventListener('cl
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && currentUser) void refreshChatDateDefault().then(autofillChatLocation);
+  if (document.hidden || !currentUser) return;
+  void refreshChatDateDefault().then(autofillChatLocation);
+  if (document.getElementById('tab-calendar').classList.contains('active')) {
+    void syncPendingEventRsvps().then(renderCalendar);
+  }
 });
 
 // --- EVANGELIST CHECKBOXES ---
@@ -3885,8 +3959,8 @@ function renderDashboardTodaysChats(logs) {
 
     const heading = document.createElement('h4');
     heading.className = 'dashboard-today-chat-name';
-    heading.textContent = log.name || 'Conversation';
     row.append(heading);
+    setChatTitle(heading, log);
 
     const details = [formatChatTime(log.chatTime), log.location, chatLengthLabels.get(log.chatDuration)]
       .filter(Boolean).join(' · ');
@@ -4080,8 +4154,6 @@ async function renderLogs(useCachedLogs = false) {
   if (renderVersion !== logRenderVersion || !teamLogDisclosure.open) return;
 
   visibleLogs.forEach(log => {
-    const isAuthorized = ['super_admin', 'director', 'admin'].includes(currentUser.role) || log.authorId === currentUser.authUserId;
-
     const li = document.createElement('li');
     li.className = 'log-item';
 
@@ -4115,7 +4187,7 @@ async function renderLogs(useCachedLogs = false) {
 
     li.innerHTML = `
       <div class="log-item-header">
-        <span class="log-item-title">${escapeHtml(log.name)}</span>
+        <span class="log-item-title"></span>
         <span class="log-item-date">${escapeHtml(log.date)}</span>
       </div>
       ${teamHtml}
@@ -4127,28 +4199,8 @@ async function renderLogs(useCachedLogs = false) {
       ${photoHtml}
       <p class="log-item-notes">${escapeHtml(log.notes || 'No notes added.')}</p>
       ${renderChatReactionControls(log, reactions, reactionsUnavailable)}
-
-      ${isAuthorized ? `
-        <div class="log-actions">
-          <button class="btn-action edit" onclick="openEditModal('${escapeHtml(String(log.id))}')">Edit</button>
-          <button class="btn-action delete" onclick="deleteLog('${escapeHtml(String(log.id))}')">Delete</button>
-        </div>
-      ` : ''}
     `;
-    li.setAttribute('role', 'button');
-    li.tabIndex = 0;
-    li.setAttribute('aria-label', `View details for ${log.name}`);
-    li.addEventListener('click', (event) => {
-      if (event.target.closest('button, a, input, select, textarea')) return;
-      openChatDetails(log.id);
-    });
-    li.addEventListener('keydown', (event) => {
-      if (event.target.closest('button, a, input, select, textarea')) return;
-      if (event.key === 'Enter' || event.key === ' ') {
-        event.preventDefault();
-        openChatDetails(log.id);
-      }
-    });
+    setChatTitle(li.querySelector('.log-item-title'), log);
     logList.appendChild(li);
   });
 
@@ -4207,48 +4259,164 @@ document.addEventListener('keydown', event => {
   });
 });
 
-window.openChatDetails = function(logId, logDetails = null) {
-  const logs = getStoredArray('evangelism_logs');
-  const log = logDetails || logs.find(item => String(item.id) === String(logId));
-  if (!log) return;
+const chatEditor = document.getElementById('edit-modal');
+const editChatForm = document.getElementById('edit-tracker-form');
+const editChatStatus = document.getElementById('edit-chat-status');
+const deleteEditedChat = document.getElementById('delete-edited-chat');
+const deleteChatDialog = document.getElementById('delete-chat-dialog');
+const deleteChatForm = document.getElementById('delete-chat-form');
+const deleteChatStatus = document.getElementById('delete-chat-status');
+let editingChat = null;
+let deletingChat = null;
+let pendingChatTitles = [];
 
-  document.getElementById('chat-details-title').textContent = log.name || 'Conversation Details';
-  document.getElementById('chat-details-date').textContent = log.date || 'Not provided';
-  document.getElementById('chat-details-time').textContent = formatChatTime(log.chatTime) || 'Not recorded';
-  document.getElementById('chat-details-length').textContent = chatLengthLabels.get(log.chatDuration) || 'Not recorded';
-  document.getElementById('chat-details-location').textContent = log.location || 'Not provided';
-  document.getElementById('chat-details-church').textContent = log.church || 'Not provided';
-  document.getElementById('chat-details-progress').textContent = `${getProgressSymbol(log.progress)} ${getProgressLabel(log.progress)}`;
-  document.getElementById('chat-details-author').textContent = getChatAuthorName(log) || 'Not provided';
-  document.getElementById('chat-details-evangelists').innerHTML = (log.evangelists || []).length
-    ? getEvangelistNames(log.evangelists).map(name => `<span class="tag">${escapeHtml(name)}</span>`).join('')
-    : '<span class="detail-empty">None listed</span>';
+function legacyChatActions(log, user, localOnly) {
+  const isAuthor = String(log.authorId) === String(user.authUserId);
+  const sameGroup = log.groupId && user.groupId ? log.groupId === user.groupId : log.groupName === user.groupName;
+  const leadsGroup = sameGroup && ['owner', 'director', 'admin'].includes(user.role);
+  const isLocalWitness = localOnly && log.evangelists?.some(id => String(id) === String(user.authUserId));
+  return {
+    can_edit: isAuthor || leadsGroup || isLocalWitness,
+    can_delete: isAuthor || leadsGroup || ['super_admin', 'super_owner'].includes(user.role),
+    legacy: true
+  };
+}
 
-  const counters = [];
-  if (Number(log.progress || 0) >= 4 && Number(log.progress || 0) <= 7) {
-    counters.push(`Heard the Gospel: ${Number(log.heardGospelCount || 0)}`);
+async function loadChatEditorActions(logs, user) {
+  const client = window.getSupabaseClient?.();
+  const idList = [...new Set(logs.map(log => String(log.id)))];
+  if (client) {
+    const results = [];
+    for (let index = 0; index < idList.length; index += 100) {
+      results.push(await client.rpc('gowitness_chat_editor_actions', { p_chat_ids: idList.slice(index, index + 100) }));
+    }
+    if (results.every(result => !result.error && Array.isArray(result.data))) {
+      return new Map(results.flatMap(result => result.data.map(rights => [String(rights.id), rights])));
+    }
+    if (results.some(result => result.error?.code !== 'PGRST202')) return new Map();
   }
-  if (Number(log.progress || 0) === 7) {
-    counters.push(`Professed: ${Number(log.professedCount || 0)}`);
+  return new Map(logs.map(log => [String(log.id), legacyChatActions(log, user, !client)]));
+}
+
+function chatActionButton(label, className, handler) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = className;
+  button.textContent = label;
+  button.setAttribute('aria-haspopup', 'dialog');
+  button.addEventListener('click', handler);
+  return button;
+}
+
+function setChatTitle(container, log, sourceDialog = null) {
+  container.textContent = log.name || 'Conversation';
+  if (!currentUser || !log.id) return;
+  if (!pendingChatTitles.length) queueMicrotask(updateChatTitles);
+  pendingChatTitles.push({ container, log, sourceDialog });
+}
+
+async function updateChatTitles() {
+  const items = pendingChatTitles;
+  pendingChatTitles = [];
+  const user = currentUser;
+  if (!user) return;
+
+  try {
+    const actions = await loadChatEditorActions(items.map(({ log }) => log), user);
+    if (currentUser?.authUserId !== user.authUserId) return;
+
+    for (const { container, log, sourceDialog } of items) {
+      if (!container.isConnected || deletedChatIds.has(String(log.id))) continue;
+      const rights = actions.get(String(log.id));
+      if (rights?.can_edit) {
+        const button = chatActionButton(container.textContent, 'chat-title-button', () => {
+          openChatEditor(log, rights, sourceDialog);
+        });
+        container.replaceChildren(button);
+      } else if (rights?.can_delete) {
+        const button = chatActionButton('Delete chat', 'btn-text small danger chat-delete-action', () => {
+          openChatDeletion(log, rights, sourceDialog);
+        });
+        button.setAttribute('aria-label', 'Delete chat: ' + container.textContent);
+        container.after(button);
+      }
+    }
+  } catch (error) {
+    console.warn('Could not load chat permissions:', error.message);
   }
-  document.getElementById('chat-details-counters').textContent = counters.join(' | ');
-  document.getElementById('chat-details-notes').textContent = log.notes || 'No notes added.';
+}
 
-  const photo = document.getElementById('chat-details-photo');
-  const photoUrl = typeof log.photo === 'string' ? log.photo.trim() : '';
-  if (photoUrl && !['null', 'undefined'].includes(photoUrl.toLowerCase())) {
-    photo.src = photoUrl;
-    photo.style.display = 'block';
-  } else {
-    photo.removeAttribute('src');
-    photo.style.display = 'none';
+function openChatDeletion(log, rights, sourceDialog) {
+  if (!rights.can_delete || !currentUser || deleteChatDialog.open || chatEditor.dataset.busy) return;
+  deletingChat = { log, rights, sourceDialog, userId: currentUser.authUserId };
+  const name = log.name || 'Conversation';
+  document.getElementById('delete-chat-description').textContent =
+    'Permanently delete “' + name + '”' + (log.date ? ' from ' + log.date : '') + '? It will be removed from everyone’s log.';
+  deleteChatStatus.textContent = '';
+  deleteChatDialog.showModal();
+}
+
+document.getElementById('keep-chat').addEventListener('click', () => deleteChatDialog.close());
+deleteChatDialog.addEventListener('close', () => {
+  if (!deleteChatDialog.open) deletingChat = null;
+});
+for (const dialog of [chatEditor, deleteChatDialog]) {
+  dialog.addEventListener('cancel', event => {
+    if (dialog.dataset.busy) event.preventDefault();
+  });
+}
+
+deleteChatForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const selection = deletingChat;
+  if (!selection || currentUser?.authUserId !== selection.userId || deleteChatDialog.dataset.busy) return;
+  const { log, rights, sourceDialog } = selection;
+  const id = String(log.id);
+  const client = window.getSupabaseClient?.();
+  const confirm = deleteChatForm.querySelector('button[type="submit"]');
+  const keep = document.getElementById('keep-chat');
+  deleteChatDialog.dataset.busy = 'true';
+  confirm.disabled = keep.disabled = true;
+  deleteChatStatus.textContent = 'Deleting chat…';
+
+  try {
+    if (!client) {
+      const latest = getStoredArray('evangelism_logs').find(item => String(item.id) === id);
+      if (!latest || !legacyChatActions(latest, currentUser, true).can_delete) {
+        deleteChatStatus.textContent = 'This chat is no longer available to delete.';
+        return;
+      }
+    } else if (rights.legacy) {
+      const { data, error } = await client.from('chat_logs').delete().eq('id', id).select('id').maybeSingle();
+      if (error) throw error;
+      if (!data) {
+        deleteChatStatus.textContent = 'This chat is no longer available to delete.';
+        return;
+      }
+    } else {
+      const { data, error } = await client.rpc('gowitness_delete_chat', { p_chat_id: id });
+      if (error) throw error;
+      if (data !== true) {
+        deleteChatStatus.textContent = 'This chat is no longer available to delete.';
+        return;
+      }
+    }
+
+    deletedChatIds.add(id);
+    const cached = getStoredArray('evangelism_logs').filter(item => String(item.id) !== id);
+    localStorage.setItem('evangelism_logs', JSON.stringify(cached));
+    deleteChatDialog.close();
+    if (sourceDialog?.open) sourceDialog.close();
+    if (currentUser?.authUserId === selection.userId) {
+      await Promise.allSettled([renderLogs(), renderWitnessesToday(), renderWitnessesToday('yesterday'), renderTeamAchievements()]);
+    }
+  } catch (error) {
+    console.warn('Could not delete chat:', error.message);
+    deleteChatStatus.textContent = 'Could not delete this chat. Try again.';
+  } finally {
+    delete deleteChatDialog.dataset.busy;
+    confirm.disabled = keep.disabled = false;
   }
-
-  document.getElementById('chat-details-modal').classList.add('active');
-};
-
-document.getElementById('close-chat-details-btn').addEventListener('click', () => {
-  document.getElementById('chat-details-modal').classList.remove('active');
 });
 
 function getLogCreatedAtTime(log) {
@@ -4328,19 +4496,20 @@ function updateLogFilterOptions(logs) {
   control.addEventListener(id === 'log-search' ? 'input' : 'change', updateLogView);
 });
 
-// Log Edit/Delete Modals
-window.openEditModal = function(logId) {
-  const logs = JSON.parse(localStorage.getItem('evangelism_logs') || '[]');
-  const log = logs.find(l => String(l.id) === String(logId));
-  if (!log) return;
-
+function openChatEditor(log, rights, sourceDialog) {
+  if (!rights.can_edit || !currentUser || chatEditor.open) return;
+  editingChat = { log, rights, userId: currentUser.authUserId };
+  if (sourceDialog?.open) sourceDialog.close();
+  editChatStatus.textContent = '';
+  deleteEditedChat.hidden = !rights.can_delete;
+  document.getElementById('edit-chat-witnesses').hidden = Boolean(rights.witnesses_locked);
+  document.getElementById('edit-chat-title').textContent = log.name ? 'Edit ' + log.name : 'Edit conversation';
   const previewWrap = document.getElementById('edit-photo-preview-wrap');
   const previewImage = document.getElementById('edit-photo-preview');
   const photoInput = document.getElementById('edit-chat-photo');
   const clearButton = document.getElementById('clear-edit-chat-photo');
   const deleteFlag = document.getElementById('edit-chat-photo-delete');
 
-  document.getElementById('edit-log-id').value = log.id;
   document.getElementById('edit-person-name').value = log.name;
   document.getElementById('edit-chat-date').value = log.date;
   document.getElementById('edit-chat-time').value = log.chatTime || '';
@@ -4350,7 +4519,7 @@ window.openEditModal = function(logId) {
   document.getElementById('edit-chat-progress').value = String(log.progress || 0);
   document.getElementById('edit-heard-gospel-count').value = Number(log.heardGospelCount || 1);
   document.getElementById('edit-professed-count').value = Number(log.professedCount || 1);
-  document.getElementById('edit-chat-notes').value = log.notes;
+  document.getElementById('edit-chat-notes').value = log.notes || '';
   const teamIdentifiers = new Set(getStoredArray('evangelism_team').flatMap(member => [
     String(member.name || '').toLowerCase(),
     String(member.authUserId || '').toLowerCase()
@@ -4380,112 +4549,106 @@ window.openEditModal = function(logId) {
 
   renderEvangelistCheckboxes(document.getElementById('edit-evangelists-checkbox-group'), log.evangelists || []);
   syncLogCounters(true);
-  document.getElementById('edit-modal').classList.add('active');
-};
+  chatEditor.showModal();
+}
 
-document.getElementById('close-modal-btn').addEventListener('click', () => {
-  document.getElementById('edit-modal').classList.remove('active');
+document.getElementById('close-modal-btn').addEventListener('click', () => chatEditor.close());
+chatEditor.addEventListener('close', () => {
+  if (!chatEditor.open) editingChat = null;
+});
+deleteEditedChat.addEventListener('click', () => {
+  if (editingChat) openChatDeletion(editingChat.log, editingChat.rights, chatEditor);
 });
 
-document.getElementById('edit-tracker-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const logId = String(document.getElementById('edit-log-id').value);
-  const logs = JSON.parse(localStorage.getItem('evangelism_logs') || '[]');
-  const index = logs.findIndex(l => String(l.id) === logId);
+editChatForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const selection = editingChat;
+  if (!selection || !selection.rights.can_edit || currentUser?.authUserId !== selection.userId
+    || chatEditor.dataset.busy || deleteChatDialog.open) return;
 
-  if (index !== -1) {
-    const checkboxes = document.getElementById('edit-evangelists-checkbox-group').querySelectorAll('input[type="checkbox"]:checked');
-    const photoInput = document.getElementById('edit-chat-photo');
-    const progressValue = Number(document.getElementById('edit-chat-progress').value || 0);
-    const selectedEvangelists = Array.from(checkboxes).map(cb => cb.value);
-    const additionalEvangelists = getTypedEvangelistNames(document.getElementById('edit-additional-evangelists').value);
+  const { log, rights } = selection;
+  const photoInput = document.getElementById('edit-chat-photo');
+  const progress = Number(document.getElementById('edit-chat-progress').value);
+  const heard = progress >= 4 && progress <= 7 ? Number(document.getElementById('edit-heard-gospel-count').value || 1) : 0;
+  const professed = progress === 7 ? Number(document.getElementById('edit-professed-count').value || 1) : 0;
+  if (professed > heard) {
+    editChatStatus.textContent = 'The number who professed cannot exceed the number who heard.';
+    return;
+  }
 
-    logs[index].name = document.getElementById('edit-person-name').value;
-    logs[index].date = document.getElementById('edit-chat-date').value;
-    logs[index].chatTime = document.getElementById('edit-chat-time').value;
-    logs[index].chatDuration = document.getElementById('edit-chat-duration').value;
-    logs[index].location = document.getElementById('edit-chat-location').value;
-    logs[index].church = document.getElementById('edit-chat-church').value.trim();
-    logs[index].notes = document.getElementById('edit-chat-notes').value;
-    logs[index].evangelists = resolveEvangelistIds([...selectedEvangelists, ...additionalEvangelists]);
-    logs[index].progress = String(progressValue);
-    logs[index].heardGospelCount = progressValue >= 4 && progressValue <= 7 ? Number(document.getElementById('edit-heard-gospel-count').value || 1) : 0;
-    logs[index].professedCount = progressValue === 7 ? Number(document.getElementById('edit-professed-count').value || 1) : 0;
-
+  const submit = editChatForm.querySelector('button[type="submit"]');
+  const cancel = document.getElementById('close-modal-btn');
+  chatEditor.dataset.busy = 'true';
+  submit.disabled = cancel.disabled = deleteEditedChat.disabled = true;
+  editChatStatus.textContent = 'Saving chat…';
+  try {
+    const changes = {
+      person_name: document.getElementById('edit-person-name').value,
+      log_date: document.getElementById('edit-chat-date').value,
+      chat_time: document.getElementById('edit-chat-time').value || null,
+      chat_duration: document.getElementById('edit-chat-duration').value || null,
+      location: document.getElementById('edit-chat-location').value,
+      church: document.getElementById('edit-chat-church').value.trim(),
+      notes: document.getElementById('edit-chat-notes').value,
+      progress,
+      heard_gospel_count: heard,
+      professed_count: professed,
+      photo_url: log.photo || null
+    };
+    if (!rights.witnesses_locked) {
+      const selected = Array.from(editChatForm.querySelectorAll('#edit-evangelists-checkbox-group input:checked'), field => field.value);
+      const additional = getTypedEvangelistNames(document.getElementById('edit-additional-evangelists').value);
+      changes.evangelists = resolveEvangelistIds([...selected, ...additional]);
+    }
     if (document.getElementById('edit-chat-photo-delete').value === 'true') {
-      logs[index].photo = '';
-    } else if (photoInput && photoInput.files && photoInput.files[0]) {
-      logs[index].photo = await uploadPhotoToStorage(photoInput.files[0], 'chat_photos');
+      changes.photo_url = null;
+    } else if (photoInput.files[0]) {
+      changes.photo_url = await uploadPhotoToStorage(photoInput.files[0], 'chat_photos');
     }
 
-    const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
-    if (supabase) {
-      try {
-        const { error: updateError } = await supabase
-          .from('chat_logs')
-          .update({
-            person_name: logs[index].name,
-            log_date: logs[index].date,
-            chat_time: logs[index].chatTime || null,
-            chat_duration: logs[index].chatDuration || null,
-            notes: logs[index].notes,
-            location: logs[index].location,
-            church: logs[index].church,
-            evangelists: logs[index].evangelists,
-            progress: Number(logs[index].progress),
-            heard_gospel_count: logs[index].heardGospelCount,
-            professed_count: logs[index].professedCount,
-            photo_url: logs[index].photo || null,
-            updated_at: new Date().toISOString()
-          })
-          .eq('id', logId);
-
-        if (updateError) {
-          throw new Error(updateError.message);
-        } else {
-          console.log('Chat log updated in Supabase:', logId);
-        }
-      } catch (err) {
-        alert(`Unable to update the chat log: ${err.message}`);
+    if (currentUser?.authUserId !== selection.userId) return;
+    const client = window.getSupabaseClient?.();
+    const id = String(log.id);
+    if (client) {
+      const { data, error } = rights.legacy
+        ? await client.from('chat_logs').update({ ...changes, updated_at: new Date().toISOString() })
+          .eq('id', id).select('id').maybeSingle()
+        : await client.rpc('gowitness_update_tracker_chat', {
+          p_chat_id: id, p_version: rights.version, p_changes: changes
+        });
+      if (error) throw error;
+      if (!data) {
+        editChatStatus.textContent = 'This chat is no longer available to edit.';
         return;
       }
+    } else {
+      const cached = getStoredArray('evangelism_logs');
+      const existing = cached.find(item => String(item.id) === id);
+      if (!existing || !legacyChatActions(existing, currentUser, true).can_edit) {
+        editChatStatus.textContent = 'This chat is no longer available to edit.';
+        return;
+      }
+      Object.assign(existing, {
+        name: changes.person_name, date: changes.log_date, chatTime: changes.chat_time,
+        chatDuration: changes.chat_duration, location: changes.location, church: changes.church,
+        notes: changes.notes, evangelists: changes.evangelists ?? existing.evangelists,
+        progress, heardGospelCount: heard, professedCount: professed, photo: changes.photo_url
+      });
+      localStorage.setItem('evangelism_logs', JSON.stringify(cached));
     }
 
-    localStorage.setItem('evangelism_logs', JSON.stringify(logs));
-    document.getElementById('edit-modal').classList.remove('active');
-    await renderLogs();
-    await renderWitnessesToday();
+    chatEditor.close();
+    await Promise.allSettled([renderLogs(), renderWitnessesToday(), renderWitnessesToday('yesterday'), renderTeamAchievements()]);
+  } catch (error) {
+    console.warn('Could not update chat:', error.message);
+    editChatStatus.textContent = error.code === 'PT409'
+      ? 'This conversation changed while you were editing. Close and reopen it to load the latest version.'
+      : 'Could not update this chat. Check the details and try again.';
+  } finally {
+    delete chatEditor.dataset.busy;
+    submit.disabled = cancel.disabled = deleteEditedChat.disabled = false;
   }
 });
-
-window.deleteLog = async function(logId) {
-  if (confirm('Delete this chat entry?')) {
-    const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
-    if (supabase) {
-      try {
-        const { error: deleteError } = await supabase
-          .from('chat_logs')
-          .delete()
-          .eq('id', String(logId));
-
-        if (deleteError) {
-          throw new Error(deleteError.message);
-        } else {
-          console.log('Chat log deleted from Supabase:', logId);
-        }
-      } catch (err) {
-        alert(`Unable to delete the chat log: ${err.message}`);
-        return;
-      }
-    }
-
-    let logs = JSON.parse(localStorage.getItem('evangelism_logs') || '[]');
-    logs = logs.filter(l => String(l.id) !== String(logId));
-    localStorage.setItem('evangelism_logs', JSON.stringify(logs));
-    await renderLogs();
-    await renderWitnessesToday();
-  }
-};
 
 // --- CALENDAR MANAGEMENT ---
 const eventForm = document.getElementById('event-form');
@@ -4704,7 +4867,12 @@ function renderEventDraftSchedule() {
   const date = endDate.value && endDate.value !== day
     ? eventPlainDate(day, { weekday: 'short' }) + ', ' + formatEventRange(day, endDate.value)
     : eventPlainDate(day);
-  document.getElementById('event-date-time-value').textContent = date + ' · ' + formatChatTime(time);
+  const viewerTimezone = getBrowserTimezone();
+  const timezoneLabel = start.value && eventDraft.timezone !== viewerTimezone
+    ? eventTimezoneLabel(new Date(localDateTimeToUTC(start.value, eventDraft.timezone)), eventDraft.timezone, viewerTimezone)
+    : '';
+  const clock = [formatChatTime(time), timezoneLabel].filter(Boolean).join(' ');
+  document.getElementById('event-date-time-value').textContent = date + ' · ' + clock;
   const statusButton = document.getElementById('cycle-event-status');
   statusButton.innerHTML = eventSvg(eventStatusIcon(status.value));
   statusButton.title = status.value + ' · click to change';
@@ -4723,14 +4891,49 @@ function resizeEventTextArea(field) {
   field.style.height = field.scrollHeight + 2 * field.clientTop + 'px';
 }
 
+function getEventAudienceCatalog() {
+  return eventAudienceCatalog?.userId === currentUser?.authUserId ? eventAudienceCatalog : null;
+}
+
+function isLegacyEventLeader() {
+  return ['super_admin', 'director', 'admin'].includes(currentUser?.role);
+}
+
+function refreshEventCreateButton() {
+  const catalog = getEventAudienceCatalog();
+  const canCreate = catalog ? Boolean(catalog.primary_team_id || currentUser?.role === 'super_admin') : isLegacyEventLeader();
+  document.getElementById('open-event-form-layout').hidden = !canCreate;
+}
+
+function updateEventAudienceLabel() {
+  const { everyone, teams, teamIds, group } = eventDraft;
+  const selectedNames = teams.filter(team => teamIds.includes(team.id)).map(team => team.name);
+  const label = everyone ? 'Every team' : selectedNames.join(', ') || group;
+  const audience = document.getElementById('event-audience-trigger');
+  audience.title = 'Invited teams: ' + label;
+  audience.setAttribute('aria-label', audience.title);
+}
+
 async function openEventEditor(event = null, fieldName = 'title') {
-  if (!currentUser || eventEditor.open || !['super_admin', 'director', 'admin'].includes(currentUser.role)) return;
+  if (!currentUser || eventEditor.open) return;
   const group = getEffectiveGroupName();
   const userId = currentUser.authUserId;
-  if (event && (event.previewOnly || eventIsCanceled(event) || event.groupName !== group)) return;
-  const timezone = event?.timezone || currentEventCalendarTimezone();
+  if (event && (event.previewOnly || !(event.canEdit ?? isLegacyEventLeader()) || eventIsCanceled(event) || event.groupName !== group)) return;
+  if (!event && document.getElementById('open-event-form-layout').hidden) return;
+  const catalog = getEventAudienceCatalog();
+  const hostTeamId = event?.groupId ?? catalog?.primary_team_id ?? (catalog ? await getEffectiveGroupIdAsync() : null);
+  if (userId !== currentUser?.authUserId || group !== getEffectiveGroupName() || eventEditor.open) return;
+  const host = catalog?.teams.find(team => team.id === hostTeamId);
+  if (catalog && !host) return;
+  const mayBroadcast = Boolean(host?.can_broadcast);
+  const teams = catalog ? catalog.teams.filter(team => mayBroadcast || team.is_member) : [{ id: hostTeamId, name: group }];
+  const timezone = event ? event.timezone || currentEventCalendarTimezone() : getBrowserTimezone();
   const tomorrow = eventDayOffset(formatDateForTimezone(new Date(), timezone), 1);
-  eventDraft = { event, group, userId, timezone, id: event?.id || (crypto.randomUUID?.() ?? String(Date.now())) };
+  eventDraft = {
+    event, group, userId, timezone, id: event?.id || (crypto.randomUUID?.() ?? String(Date.now())),
+    hasAudienceRules: Boolean(catalog), hostTeamId, hostTeamName: host?.name || group,
+    mayBroadcast, teams, teamIds: event?.teamIds ?? [hostTeamId], everyone: event?.audienceMode === 'everyone'
+  };
   eventForm.reset();
   for (const field of ['title', 'location', 'address', 'description', 'instructions']) {
     eventForm.elements[field].value = event?.[field] || '';
@@ -4747,10 +4950,7 @@ async function openEventEditor(event = null, fieldName = 'title') {
   const submit = document.getElementById('submit-event');
   submit.title = event ? 'Save changes' : 'Create event';
   submit.setAttribute('aria-label', submit.title);
-  const audience = document.getElementById('event-audience-trigger');
-  audience.title = 'Invited teams: ' + group;
-  audience.setAttribute('aria-label', audience.title);
-  document.getElementById('event-audience-team-name').textContent = group;
+  updateEventAudienceLabel();
   clearEventFormErrors();
   renderEventDraftSchedule();
   eventEditor.showModal();
@@ -4782,6 +4982,7 @@ function eventDraftIsCurrent(draft) {
 }
 
 async function saveEventRecord(event, { original = null } = {}) {
+  const cacheKey = eventCacheKey();
   const client = window.getSupabaseClient?.();
   if (client) {
     const groupId = await getEffectiveGroupIdAsync();
@@ -4796,24 +4997,38 @@ async function saveEventRecord(event, { original = null } = {}) {
       ? client.from('events').update(values).eq('id', event.id).eq('group_id', groupId)
         .eq('status', original.status).select('id').single()
       : client.from('events').insert({ ...values, id: event.id, group_id: groupId });
-    let { error } = await write(record);
-    if (error && /address|instructions|end_date/i.test(error.message || '')) {
-      eventDetailsSchemaAvailable = false;
-      const { address, instructions, end_date, ...legacy } = record;
-      ({ error } = await write(legacy));
+    let result;
+    if (original?.teamIds && eventIsCanceled(event)) {
+      result = await client.rpc('gowitness_cancel_event', { p_event_id: event.id });
+    } else if (original?.audienceMode && eventIsCanceled(original)) {
+      result = await client.rpc('gowitness_restore_event', { p_event_id: event.id });
+    } else if (!original || (original.teamIds && !eventIsCanceled(original))) {
+      result = await client.rpc('gowitness_save_event', {
+        p_event: { ...record, id: event.id, ...(event.audienceMode && { group_id: event.groupId, audience_mode: event.audienceMode }) },
+        p_teams: event.audienceMode === 'everyone' ? [] : event.teamIds?.length ? event.teamIds : [groupId]
+      });
     }
-    // If a response was lost, a retry with the same draft ID may already exist.
-    if (!original && error?.code === '23505') {
-      const existing = await client.from('events').select('id').eq('id', event.id).eq('group_id', groupId).maybeSingle();
-      if (!existing.error && existing.data) error = null;
+    if (event.audienceMode && result?.error?.code === 'PGRST202') throw result.error;
+    if (!result || result.error?.code === 'PGRST202') {
+      result = await write(record);
+      if (result.error && /address|instructions|end_date/i.test(result.error.message || '')) {
+        eventDetailsSchemaAvailable = false;
+        const { address, instructions, end_date, ...legacy } = record;
+        result = await write(legacy);
+      }
+      // Retries of a lost create response can reuse the existing draft ID.
+      if (!original && result.error?.code === '23505') {
+        const existing = await client.from('events').select('id').eq('id', event.id).eq('group_id', groupId).maybeSingle();
+        if (!existing.error && existing.data) result = existing;
+      }
     }
-    if (error) throw error;
+    if (result.error) throw result.error;
   }
-  const events = getStoredArray('evangelism_events');
+  const events = getStoredArray(cacheKey);
   const saved = events.findIndex(item => item.id === event.id);
   if (saved < 0) events.push(event);
   else events[saved] = { ...event, rsvps: events[saved].rsvps };
-  localStorage.setItem('evangelism_events', JSON.stringify(events));
+  localStorage.setItem(cacheKey, JSON.stringify(events));
 }
 
 document.getElementById('open-event-form-layout').addEventListener('click', () => void openEventEditor());
@@ -4823,7 +5038,55 @@ document.getElementById('cycle-event-status').addEventListener('click', () => {
   status.value = status.value === 'Confirmed' ? 'Tentative' : 'Confirmed';
   renderEventDraftSchedule();
 });
-document.getElementById('event-audience-trigger').addEventListener('click', () => document.getElementById('event-audience').showModal());
+const eventAudienceDialog = document.getElementById('event-audience');
+const eventAudienceOptions = document.getElementById('event-audience-options');
+const eventAudienceEveryone = document.getElementById('event-audience-everyone');
+const eventAudienceError = document.getElementById('event-audience-error');
+
+document.getElementById('event-audience-trigger').addEventListener('click', () => {
+  if (!eventDraft || !eventDraftIsCurrent(eventDraft)) return;
+  eventAudienceEveryone.closest('label').hidden = !eventDraft.mayBroadcast;
+  eventAudienceEveryone.checked = eventDraft.mayBroadcast && eventDraft.everyone;
+  eventAudienceError.textContent = '';
+  eventAudienceOptions.replaceChildren(...eventDraft.teams.map(team => {
+    const label = document.createElement('label');
+    label.className = 'event-audience-option';
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.value = team.id;
+    input.checked = eventDraft.teamIds.includes(team.id);
+    const name = document.createElement('span');
+    name.textContent = team.name;
+    label.append(input, name);
+    return label;
+  }));
+  eventAudienceOptions.disabled = !eventDraft.hasAudienceRules || eventAudienceEveryone.checked;
+  eventAudienceDialog.showModal();
+});
+eventAudienceDialog.addEventListener('change', () => {
+  eventAudienceOptions.disabled = !eventDraft.hasAudienceRules || eventAudienceEveryone.checked;
+  eventAudienceError.textContent = '';
+});
+document.getElementById('event-audience-form').addEventListener('submit', e => {
+  e.preventDefault();
+  if (!eventDraft || !eventDraftIsCurrent(eventDraft)) return;
+  const teamIds = [...eventAudienceOptions.querySelectorAll('input:checked')].map(input => input.value);
+  if (eventDraft.hasAudienceRules && !eventAudienceEveryone.checked && !teamIds.length) {
+    eventAudienceError.textContent = 'Choose at least one team.';
+    eventAudienceOptions.querySelector('input')?.focus();
+    return;
+  }
+  if (eventDraft.hasAudienceRules) {
+    eventDraft.everyone = eventAudienceEveryone.checked;
+    eventDraft.teamIds = teamIds;
+    const trigger = document.getElementById('event-audience-trigger');
+    document.getElementById(trigger.id + '-error')?.remove();
+    trigger.removeAttribute('aria-invalid');
+    trigger.removeAttribute('aria-describedby');
+    updateEventAudienceLabel();
+  }
+  eventAudienceDialog.close();
+});
 eventForm.addEventListener('input', ({ target }) => {
   if (target.matches('textarea')) resizeEventTextArea(target);
   const error = target.getAttribute('aria-describedby');
@@ -4869,6 +5132,10 @@ eventForm.addEventListener('submit', async e => {
     } else if (endDate && endDate < start.slice(0, 10)) {
       addEventFieldError(schedule, 'Choose a final date on or after the start date.');
     }
+    if (draft.hasAudienceRules && (draft.everyone ? !draft.mayBroadcast
+      : !draft.teamIds.length || draft.teamIds.some(id => !draft.teams.some(team => team.id === id)))) {
+      addEventFieldError(document.getElementById('event-audience-trigger'), 'Choose the teams you can invite.');
+    }
     const invalidField = eventForm.querySelector('[aria-invalid="true"]');
     if (invalidField) {
       invalidField.focus();
@@ -4878,6 +5145,11 @@ eventForm.addEventListener('submit', async e => {
     const event = {
       ...(draft.event || {}), ...text, id: draft.id, groupName: draft.group,
       organizer: draft.event ? draft.event.organizer : currentUser.name,
+      ...(draft.hasAudienceRules && {
+        groupId: draft.hostTeamId, organizerTeamName: draft.hostTeamName, teamIds: draft.teamIds,
+        audienceMode: draft.everyone ? 'everyone' : 'teams', canEdit: true,
+        canRsvp: draft.everyone || draft.teams.some(team => team.is_member && draft.teamIds.includes(team.id))
+      }),
       datetime, endDate, timezone: draft.timezone, status: fields.status.value,
       rsvps: draft.event?.rsvps || {}
     };
@@ -4887,7 +5159,9 @@ eventForm.addEventListener('submit', async e => {
     void renderCalendar();
   } catch (error) {
     console.warn('Unable to save the event:', error);
-    status.textContent = 'Could not save the event. Check your connection and try again.';
+    status.textContent = error.code === '42501'
+      ? 'You no longer have permission to save this event or invite one of the selected teams.'
+      : 'Could not save the event. Check your connection and try again.';
   } finally {
     delete eventEditor.dataset.busy;
     submit.disabled = false;
@@ -4977,7 +5251,7 @@ for (const dialog of [eventEditor, eventDeletion]) {
 document.getElementById('open-event-deletion').addEventListener('click', () => {
   const event = eventDraft?.event;
   if (!event || eventEditor.dataset.busy) return;
-  document.getElementById('event-deletion-description').textContent = `Cancel “${event.title}”? Owner Operations can restore it for four weeks after its final day. Logged chats stay in the log.`;
+  document.getElementById('event-deletion-description').textContent = `Cancel “${event.title}”? A system admin can restore it for four weeks after its final day. Logged chats stay in the log.`;
   document.getElementById('event-deletion-form').reset();
   document.getElementById('event-deletion-status').textContent = '';
   document.querySelector('#event-deletion-form button[type="submit"]').disabled = true;
@@ -5017,7 +5291,7 @@ document.getElementById('event-deletion-form').addEventListener('submit', async 
 function renderCanceledEvents() {
   const list = document.getElementById('owner-canceled-events-list');
   if (!list || currentUser?.role !== 'super_admin') return;
-  const canceled = getStoredArray('evangelism_events').filter(event => event.groupName === getEffectiveGroupName() && eventIsCanceled(event));
+  const canceled = getStoredArray(eventCacheKey()).filter(event => event.groupName === getEffectiveGroupName() && eventIsCanceled(event));
   list.replaceChildren();
   for (const event of canceled) {
     const timezone = event.timezone || currentEventCalendarTimezone();
@@ -5098,7 +5372,7 @@ for (const fieldName of ['title', 'location', 'address']) {
   const update = () => {
     const value = field.value.trim().toLowerCase();
     const group = eventDraft?.group;
-    const recent = getStoredArray('evangelism_events').filter(event => event.groupName === group && !eventIsCanceled(event)
+    const recent = getStoredArray(eventCacheKey()).filter(event => event.groupName === group && !eventIsCanceled(event)
       && new Date(event.datetime).getTime() < Date.now()).sort((a, b) => new Date(b.datetime) - new Date(a.datetime));
     const choices = [...new Set(recent.map(event => event[fieldName]).filter(Boolean))];
     suggestions.replaceChildren(...choices.filter(choice => choice.toLowerCase().includes(value)
@@ -5274,9 +5548,15 @@ function updateEventCardRsvp(card, event, team) {
   card.querySelectorAll('[data-rsvp]').forEach(button => {
     button.setAttribute('aria-pressed', String(button.dataset.rsvp === selected));
   });
-  card.querySelector('.event-response').textContent = selected
-    ? 'Your RSVP: ' + choices[selected] : 'Your RSVP: No response yet';
+  const pending = selected && readPendingEventRsvps().some(item => (
+    String(item.eventId) === String(event.id) && String(item.userId) === String(currentId)
+  ));
+  const responseLabel = selected ? 'Your RSVP: ' + choices[selected] : 'Your RSVP: No response yet';
+  card.querySelector('.event-response').textContent = pending ? responseLabel + ' · Waiting to sync' : responseLabel;
   const attendees = { going: [], maybe: [], not_going: [] };
+  for (const { name, response } of event.sharedRsvps || []) {
+    if (Object.hasOwn(attendees, response)) attendees[response].push(name || 'Member');
+  }
   for (const [id, response] of Object.entries(event.rsvps || {})) {
     if (!attendees[response]) continue;
     const you = String(id) === String(currentId);
@@ -5293,8 +5573,9 @@ async function renderCalendar() {
   const version = ++eventCalendarRefreshVersion;
   const userId = currentUser.authUserId;
   const group = getEffectiveGroupName();
+  const rsvpRevision = eventRsvpRevision;
   const isCurrent = () => version === eventCalendarRefreshVersion
-    && userId === currentUser?.authUserId && group === getEffectiveGroupName();
+    && userId === currentUser?.authUserId && group === getEffectiveGroupName() && rsvpRevision === eventRsvpRevision;
   const groupTimezone = await getEffectiveGroupTimezone();
   if (!isCurrent()) return;
   eventCalendarTimezone = { group, timezone: groupTimezone };
@@ -5312,11 +5593,10 @@ function currentEventCalendarTimezone() {
     || getBrowserTimezone();
 }
 
-// Month, date, view and filter changes are local. Live data is fetched by
-// renderCalendar on session/group changes, explicit retries and event saves.
+// Month, date, view and filter changes reuse the latest saved catalog.
 function renderSavedEventCalendar() {
   if (!currentUser) return;
-  renderEventCalendar(getStoredArray('evangelism_events'), currentEventCalendarTimezone());
+  renderEventCalendar(getStoredArray(eventCacheKey()), currentEventCalendarTimezone());
 }
 
 function renderEventCalendar(savedEvents, groupTimezone) {
@@ -5392,12 +5672,12 @@ function renderEventCalendar(savedEvents, groupTimezone) {
     return;
   }
 
-  const isLeader = ['super_admin', 'director', 'admin'].includes(currentUser.role);
   const rsvpOptions = [
     ['going', 'Going', 'check-icon'],
     ['maybe', 'Maybe', 'question-mark-icon'],
     ['not_going', 'Not Going', 'cross-mark-icon']
   ];
+  const viewerTimezone = getBrowserTimezone();
 
   for (const evt of upcomingEvents) {
     const { start, end } = getEventTimeBounds(evt);
@@ -5412,12 +5692,14 @@ function renderEventCalendar(savedEvents, groupTimezone) {
       ? dateParts.map(({type, value}) => ['month', 'day'].includes(type) ? '<strong>' + escapeHtml(value) + '</strong>' : escapeHtml(value)).join('')
       : escapeHtml(dateParts.find(part => part.type === 'weekday').value) + ', <strong>'
         + escapeHtml(formatEventRange(startDay, lastDay)) + '</strong>';
-    const timeLabel = eventDate.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', timeZone: timezone });
+    const clock = eventDate.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', timeZone: timezone });
+    const timeLabel = [clock, eventTimezoneLabel(eventDate, timezone, viewerTimezone)].filter(Boolean).join(' ');
     const currentRsvp = evt.rsvps?.[currentUser.authUserId] || '';
     const statusLabel = evt.status === 'Tentative' ? 'Tentative' : 'Confirmed';
     const location = evt.location?.trim() || '';
     const address = evt.address?.trim() || '';
-    const canEdit = isLeader && !evt.previewOnly;
+    const canEdit = !evt.previewOnly && (evt.canEdit ?? isLegacyEventLeader());
+    const canRsvp = !evt.previewOnly && evt.canRsvp !== false;
     const card = document.createElement('article');
     card.className = 'event-card';
     card.dataset.eventId = String(evt.id);
@@ -5435,14 +5717,14 @@ function renderEventCalendar(savedEvents, groupTimezone) {
       <p class="event-countdown" hidden><span aria-hidden="true">!</span> <span class="event-countdown-label"></span></p>
       <div class="event-meeting"></div>
       ${evt.organizer ? '<p class="event-organizer">Organized by ' + escapeHtml(evt.organizer) + '</p>' : ''}
-      ${evt.groupName ? '<p class="event-organizer">Team: ' + escapeHtml(evt.groupName) + '</p>' : ''}
+      ${evt.groupName ? '<p class="event-organizer">Team: ' + escapeHtml(evt.organizerTeamName || evt.groupName) + '</p>' : ''}
       ${evt.description ? '<p class="event-desc">' + escapeHtml(evt.description) + '</p>' : ''}
       ${evt.instructions ? '<p class="event-instructions">' + (canEdit
         ? '<button type="button" class="event-inline-action event-edit-instructions" title="Edit instructions" aria-haspopup="dialog">' + escapeHtml(evt.instructions) + '</button>'
         : escapeHtml(evt.instructions)) + '</p>' : ''}
       ${evt.previewOnly ? '<p class="event-preview-note">Preview sample</p>' : ''}
       <div class="rsvp-buttons" role="group" aria-label="RSVP for ${escapeHtml(evt.title)}">
-        ${rsvpOptions.map(([key, label, icon]) => `<button type="button" class="rsvp-btn" data-rsvp="${key}" title="${label}" aria-label="${label}" aria-pressed="${currentRsvp === key}" ${evt.previewOnly ? 'disabled' : ''}>${eventSvg(icon)}</button>`).join('')}
+        ${rsvpOptions.map(([key, label, icon]) => `<button type="button" class="rsvp-btn" data-rsvp="${key}" title="${label}" aria-label="${label}" aria-pressed="${currentRsvp === key}" ${canRsvp ? '' : 'disabled'}>${eventSvg(icon)}</button>`).join('')}
       </div>
       <p class="event-response" aria-live="polite"></p>
       <dl class="rsvp-attendees"></dl>`;
@@ -5543,13 +5825,13 @@ document.getElementById('event-calendar-month')?.addEventListener('click', () =>
 });
 window.setRSVP = async function(eventId, status) {
   if (!currentUser?.authUserId || !['going', 'maybe', 'not_going'].includes(status)) return;
-  const events = JSON.parse(localStorage.getItem('evangelism_events') || '[]');
+  const events = getStoredArray(eventCacheKey());
   const evt = events.find(e => String(e.id) === String(eventId));
-  if (evt && evt.groupName === getEffectiveGroupName() && !eventIsCanceled(evt)) {
+  if (evt && evt.canRsvp !== false && evt.groupName === getEffectiveGroupName() && !eventIsCanceled(evt)) {
     if (!evt.rsvps) evt.rsvps = {};
     if (evt.rsvps[currentUser.authUserId] === status) return;
     evt.rsvps[currentUser.authUserId] = status;
-    localStorage.setItem('evangelism_events', JSON.stringify(events));
+    localStorage.setItem(eventCacheKey(), JSON.stringify(events));
     queueEventRsvp(evt.id, currentUser.authUserId, status);
     const card = [...document.querySelectorAll('#calendar-event-list .event-card')]
       .find(item => String(item.dataset.eventId) === String(evt.id));
@@ -5963,7 +6245,7 @@ document.getElementById('rename-team-form').addEventListener('submit', async (e)
     }
   }
 
-  ['evangelism_team', 'evangelism_logs', 'evangelism_events', 'evangelism_resources', 'evangelism_team_photos'].forEach(key => {
+  ['evangelism_team', 'evangelism_logs', eventCacheKey(), 'evangelism_resources', 'evangelism_team_photos'].forEach(key => {
     const records = getStoredArray(key).map(record => (
       record.groupName === oldName ? { ...record, groupName: newName } : record
     ));
@@ -7051,7 +7333,7 @@ function loadLocalGroupsFromStorage() {
   const logs = getStoredArray('evangelism_logs');
   logs.forEach(l => addGroupName(l.groupName));
 
-  const events = getStoredArray('evangelism_events');
+  const events = getStoredArray(eventCacheKey());
   events.forEach(e => addGroupName(e.groupName));
 
   return Array.from(groupsByName.values());
@@ -7272,7 +7554,7 @@ async function showRecentWitnessChats(person, startHours, endHours, period) {
         : '';
       item.innerHTML = `
         <div class="log-item-header">
-          <span class="log-item-title">${escapeHtml(chat.name || 'Conversation')}</span>
+          <span class="log-item-title"></span>
           <span class="log-item-date">${escapeHtml(chat.date || '')}</span>
         </div>
         <div class="evangelist-tags">${tagsHtml}</div>
@@ -7283,22 +7565,7 @@ async function showRecentWitnessChats(person, startHours, endHours, period) {
         <p class="log-item-notes">${escapeHtml(chat.notes || 'No notes added.')}</p>
         ${renderChatReactionControls(chat, reactions, reactionsUnavailable)}
       `;
-      item.setAttribute('role', 'button');
-      item.tabIndex = 0;
-      item.setAttribute('aria-label', `View details for ${chat.name || 'conversation'}`);
-      const openDetails = event => {
-        if (event.target.closest('button, a, input, select, textarea')) return;
-        dialog.close();
-        window.openChatDetails(chat.id, chat);
-      };
-      item.addEventListener('click', openDetails);
-      item.addEventListener('keydown', event => {
-        if ((event.key === 'Enter' || event.key === ' ') && !event.target.closest('button, a, input, select, textarea')) {
-          event.preventDefault();
-          dialog.close();
-          window.openChatDetails(chat.id, chat);
-        }
-      });
+      setChatTitle(item.querySelector('.log-item-title'), chat, dialog);
       list.appendChild(item);
     });
   } catch (error) {
@@ -7314,15 +7581,14 @@ async function renderWitnessesToday(period = 'today', { preserveActivity = false
   const startHours = isToday ? 0 : 24;
   const endHours = isToday ? 24 : 48;
   const suffix = isToday ? 'today' : 'yesterday';
-  const title = isToday ? 'Who witnessed today' : 'Who witnessed yesterday';
-  const summary = document.getElementById(`witnesses-${suffix}-summary`);
+  const summaryCount = document.getElementById(`witnesses-${suffix}-count`);
   const list = document.getElementById(`witnesses-${suffix}-list`);
   const teamTotal = document.getElementById(`witnesses-${suffix}-team-total`);
   const renderVersion = (witnessRenderVersions.get(period) || 0) + 1;
   witnessRenderVersions.set(period, renderVersion);
   if (!preserveActivity) {
     if (teamTotal) teamTotal.textContent = '';
-    summary.textContent = `${title} (Loading...)`;
+    summaryCount.textContent = '(Loading...)';
     list.innerHTML = '<li class="empty-state">Loading recent activity...</li>';
   }
 
@@ -7369,9 +7635,9 @@ async function renderWitnessesToday(period = 'today', { preserveActivity = false
       }
     }
     if (witnessRenderVersions.get(period) !== renderVersion) return;
-    summary.textContent = `${title} (${peopleCount} ${peopleCount === 1 ? 'person' : 'people'})`;
+    summaryCount.textContent = `(${peopleCount} ${peopleCount === 1 ? 'person' : 'people'})`;
     if (!witnessList.length) {
-      list.innerHTML = `<li class="empty-state">No chats have been logged in the ${isToday ? 'last 24 hours' : 'last 48-24 hours'}.</li>`;
+      list.innerHTML = `<li class="empty-state">${isToday ? 'No chats have been logged in the last 24 hours.' : 'No chats have been logged.'}</li>`;
       if (teamTotal) teamTotal.textContent = '';
       return true;
     }
@@ -7421,7 +7687,7 @@ async function renderWitnessesToday(period = 'today', { preserveActivity = false
   } catch (error) {
     console.warn('Unable to load recent witness activity:', error);
     if (!preserveActivity && witnessRenderVersions.get(period) === renderVersion) {
-      summary.textContent = `${title} (Unavailable)`;
+      summaryCount.textContent = '(Unavailable)';
       list.innerHTML = '<li class="empty-state">Recent witness activity is unavailable. Please try again.</li>';
     }
     return false;
@@ -7489,17 +7755,8 @@ function createCalendarChatRow(chat) {
   ].join(' '));
 
   const title = document.createElement('h3');
-  const details = document.createElement('button');
-  details.type = 'button';
-  details.className = 'calendar-chat-details';
-  details.textContent = chat.name || 'Conversation';
-  details.setAttribute('aria-label', `View details for ${details.textContent}`);
-  details.addEventListener('click', () => {
-    calendarDayPicker.close();
-    window.openChatDetails(chat.id, chat);
-  });
-  title.append(details);
   row.append(title);
+  setChatTitle(title, chat, calendarDayPicker);
 
   appendText('p', 'calendar-chat-meta', [formatChatTime(chat.chatTime), chat.location, chatLengthLabels.get(chat.chatDuration)].filter(Boolean).join(' · '));
   const hearers = Number(chat.heardGospelCount) || 0;
@@ -8078,9 +8335,9 @@ window.deleteGroupOnly = async function(groupName) {
     localLogs = localLogs.filter(l => l.groupName !== groupName);
     localStorage.setItem('evangelism_logs', JSON.stringify(localLogs));
 
-    let localEvents = getStoredArray('evangelism_events');
+    let localEvents = getStoredArray(eventCacheKey());
     localEvents = localEvents.filter(e => e.groupName !== groupName);
-    localStorage.setItem('evangelism_events', JSON.stringify(localEvents));
+    localStorage.setItem(eventCacheKey(), JSON.stringify(localEvents));
 
     const cachedGroupIds = JSON.parse(localStorage.getItem('evangelism_group_ids') || '{}');
     delete cachedGroupIds[groupName];
@@ -8803,9 +9060,9 @@ window.deleteUser = async function(userId, groupNameToDelete = null) {
       localLogs = localLogs.filter(l => l.groupName !== groupNameToDelete);
       localStorage.setItem('evangelism_logs', JSON.stringify(localLogs));
 
-      let localEvents = getStoredArray('evangelism_events');
+      let localEvents = getStoredArray(eventCacheKey());
       localEvents = localEvents.filter(e => e.groupName !== groupNameToDelete);
-      localStorage.setItem('evangelism_events', JSON.stringify(localEvents));
+      localStorage.setItem(eventCacheKey(), JSON.stringify(localEvents));
 
       const cachedGroupIds = JSON.parse(localStorage.getItem('evangelism_group_ids') || '{}');
       delete cachedGroupIds[groupNameToDelete];
