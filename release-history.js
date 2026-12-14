@@ -10,7 +10,7 @@ const updateVersions = {
 
 // Record shipped changes newest first. A new release on the same day can supply its own version.
 const updateEntries = [
-  ["2026-12-14", "See the new GoWitness logo in the app, browser tabs, and home-screen icon."],
+  ["2026-12-14", "See the GoWitness wordmark in the app and the new square GoWitness icon in browser tabs."],
   ["2026-12-14", "Use Gemini to fill in chat details from a voice memo transcript before saving."],
   ["2026-12-14", "See the start time first on event cards, with the date highlighted in bold."],
   ["2026-12-14", "See who RSVP’d on past outings in Calendar view. RSVP changes close when the outing ends."],
