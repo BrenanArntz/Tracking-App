@@ -1418,7 +1418,7 @@
     <dialog id="voice-memo" aria-labelledby="voice-memo-title">
       <h2 id="voice-memo-title">Voice memo</h2>
       <p id="voice-memo-status" role="status"></p>
-      <p id="voice-memo-privacy">Audio is transcribed on this device. GoWitness can send the transcript to Google Gemini to fill in the chat form.</p>
+      <p id="voice-memo-privacy">GoWitness recordings are transcribed on-device. Keyboard dictation follows your keyboard's privacy settings; signed-in transcripts may go to Gemini.</p>
       <button type="button" class="btn outline" id="voice-memo-countdown" aria-label="Start recording now" hidden>Get ready · <span id="voice-memo-countdown-seconds" aria-hidden="true">3</span></button>
       <p id="voice-memo-clock" hidden><span aria-hidden="true"></span><time id="voice-memo-elapsed">0:00</time> / <time id="voice-memo-limit"></time></p>
       <ul id="voice-memo-fields" hidden>
@@ -1430,8 +1430,14 @@
         <li>Chat Length?</li>
         <li>Church?</li>
       </ul>
+      <div id="voice-memo-dictation" hidden>
+        <label for="voice-memo-transcript">Transcript</label>
+        <textarea id="voice-memo-transcript" rows="4" inputmode="text" enterkeyhint="done" aria-describedby="voice-memo-status"></textarea>
+        <button type="button" class="btn primary" id="fill-chat-from-transcript" disabled>Fill chat</button>
+      </div>
       <div class="form-actions voice-memo-actions">
         <button type="button" class="btn" id="cancel-voice-memo" autofocus>Cancel</button>
+        <button type="button" class="btn outline" id="use-keyboard-dictation" hidden>Use keyboard mic</button>
         <button type="button" class="btn primary" id="install-voice-memo" hidden>Download</button>
         <button type="button" class="btn primary" id="finish-voice-memo" hidden>Done</button>
       </div>

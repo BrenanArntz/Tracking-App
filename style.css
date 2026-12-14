@@ -3930,6 +3930,9 @@ select option { background: var(--bg-elevated); color: var(--text-primary); }
 
 #voice-memo {
   width: min(calc(100% - 1.5rem), 22rem);
+  max-height: min(88vh, 42rem);
+  max-height: min(88dvh, 42rem);
+  overflow-y: auto;
   padding: .9rem;
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -3971,6 +3974,12 @@ select option { background: var(--bg-elevated); color: var(--text-primary); }
 #voice-memo-clock { font-variant-numeric: tabular-nums; }
 #voice-memo-clock > span { display: inline-block; width: .55rem; height: .55rem; margin-inline-end: .35rem; border-radius: 50%; background: var(--recording-indicator); }
 #voice-memo-fields { width: fit-content; margin: .65rem auto 0; padding: 0; list-style: none; color: var(--muted); font-size: .875rem; text-align: start; }
+#voice-memo-dictation:not([hidden]) { display: grid; gap: .45rem; margin-top: .75rem; text-align: start; }
+#voice-memo-dictation p { margin: 0; color: var(--muted); font-size: .875rem; }
+#voice-memo-dictation label { font-size: .875rem; font-weight: 650; }
+#voice-memo-transcript { width: 100%; min-height: 7rem; padding: .55rem; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); color: var(--ink); font: inherit; }
+#fill-chat-from-transcript { justify-self: end; }
+#fill-chat-from-transcript:disabled { opacity: .55; cursor: not-allowed; }
 #voice-memo .voice-memo-actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; margin-top: .75rem; }
 .witnesses-today-item { display: flex; align-items: baseline; gap: .35rem; }
 .witnesses-today-name { color: var(--accent-emerald); font-weight: 700; }

@@ -41,7 +41,7 @@ Apply [the RSVP cutoff migration](supabase/migrations/20261214171000_close_ended
 
 ## Voice memo autofill
 
-GoWitness transcribes audio on-device. For signed-in users, the `parse-chat-transcript` Edge Function sends the transcript and its local reference time to Gemini 3.5 Flash-Lite and returns form fields for review. The app falls back to its on-device parser if the service is unavailable.
+GoWitness transcribes its own audio recordings on-device. When browser recording is unavailable, users can dictate into the fallback transcript box with their device keyboard; keyboard-provider audio handling depends on the device and keyboard settings and is outside GoWitness. For signed-in users, the `parse-chat-transcript` Edge Function sends the transcript and its local reference time to Gemini 3.5 Flash-Lite and returns form fields for review. The app falls back to its on-device parser if the service is unavailable.
 
 Store `LOG_CHAT_AUTOFILL` as a Supabase Edge Function secret. Use a billing-enabled Gemini API project for transcripts that contain personal details and use fictional memos for development checks. [Supabase secrets](https://supabase.com/docs/guides/functions/secrets) · [Gemini data terms](https://ai.google.dev/gemini-api/terms#paid-services)
 

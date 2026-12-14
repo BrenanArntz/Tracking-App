@@ -1953,6 +1953,10 @@ const voiceMemoStatus = document.getElementById('voice-memo-status');
 const voiceMemoClock = document.getElementById('voice-memo-clock');
 const voiceMemoCountdown = document.getElementById('voice-memo-countdown');
 const voiceMemoFields = document.getElementById('voice-memo-fields');
+const voiceMemoDictation = document.getElementById('voice-memo-dictation');
+const voiceMemoTranscript = document.getElementById('voice-memo-transcript');
+const fillChatFromTranscript = document.getElementById('fill-chat-from-transcript');
+const useKeyboardDictation = document.getElementById('use-keyboard-dictation');
 const finishVoiceMemo = document.getElementById('finish-voice-memo');
 const installVoiceMemo = document.getElementById('install-voice-memo');
 const cancelVoiceMemo = document.getElementById('cancel-voice-memo');
@@ -1972,6 +1976,8 @@ function showVoiceMemoState(title, message = '', action = 'Cancel') {
   voiceMemoClock.hidden = true;
   voiceMemoCountdown.hidden = true;
   voiceMemoFields.hidden = true;
+  voiceMemoDictation.hidden = true;
+  useKeyboardDictation.hidden = true;
   finishVoiceMemo.hidden = true;
   installVoiceMemo.hidden = true;
 }
@@ -2000,7 +2006,20 @@ function failVoiceMemo(session, title = 'Voice transcription failed', message = 
   releaseVoiceSession(session);
   session.phase = 'failed';
   showVoiceMemoState(title, message, 'Dismiss');
-  cancelVoiceMemo.focus();
+  useKeyboardDictation.hidden = false;
+  useKeyboardDictation.focus();
+}
+
+function showKeyboardDictation(session, focusTranscript = false) {
+  if (!voiceSessionActive(session)) return;
+  releaseVoiceSession(session);
+  session.phase = 'dictation';
+  showVoiceMemoState('Voice memo', 'Tap the box and use your keyboard mic.');
+  voiceMemoFields.hidden = false;
+  voiceMemoDictation.hidden = false;
+  voiceMemoTranscript.value = '';
+  fillChatFromTranscript.disabled = true;
+  if (focusTranscript) voiceMemoTranscript.focus({ preventScroll: true });
 }
 
 function applyVoiceMemo(result) {
@@ -2252,6 +2271,14 @@ function startVoiceRecording(session) {
   }
 }
 
+function prepareLocalVoiceMemo(session) {
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder
+    || !window.OfflineAudioContext || !window.Worker) return false;
+  session.useLocalRecorder = true;
+  prepareVoiceRecording(session);
+  return true;
+}
+
 async function openVoiceMemo() {
   if (voiceMemo.open || !document.getElementById('tab-tracker').classList.contains('active')) return;
   const engine = window.SpeechRecognition ?? window.webkitSpeechRecognition;
@@ -2263,9 +2290,9 @@ async function openVoiceMemo() {
   voiceMemo.showModal();
   try {
     if (!engine?.available || !('processLocally' in engine.prototype)) {
-      if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder || !window.OfflineAudioContext || !window.Worker) throw new Error();
-      session.useLocalRecorder = true;
-      prepareVoiceRecording(session);
+      if (!prepareLocalVoiceMemo(session)) {
+        showKeyboardDictation(session, true);
+      }
       return;
     }
     const availability = await engine.available({ langs: [lang], processLocally: true });
@@ -2275,10 +2302,18 @@ async function openVoiceMemo() {
       showVoiceMemoState('Speech download needed', 'Download the English speech pack to use voice memos on this device.');
       installVoiceMemo.hidden = false;
     } else if (availability === 'downloading') {
-      failVoiceMemo(session, 'Speech pack is downloading', 'Try again after the download finishes.');
-    } else throw new Error();
-  } catch {
-    failVoiceMemo(session, 'Voice memo unavailable', 'This browser does not currently support on-device speech recognition. You can still fill in the chat manually.');
+      if (!prepareLocalVoiceMemo(session)) {
+        showKeyboardDictation(session, true);
+      }
+    } else if (!prepareLocalVoiceMemo(session)) {
+      showKeyboardDictation(session, true);
+    }
+  } catch (error) {
+    if (!voiceSessionActive(session)) return;
+    if (!prepareLocalVoiceMemo(session)) {
+      console.warn('Unable to initialize voice memo transcription:', error);
+      showKeyboardDictation(session, true);
+    }
   }
 }
 
@@ -2290,10 +2325,34 @@ installVoiceMemo.addEventListener('click', async () => {
     const installed = await session.engine.install({ langs: [session.lang], processLocally: true });
     if (!voiceSessionActive(session)) return;
     if (installed) prepareVoiceRecording(session);
-    else failVoiceMemo(session, 'Speech pack unavailable', 'You can still fill in the chat manually.');
+    else if (!prepareLocalVoiceMemo(session)) {
+      showKeyboardDictation(session, true);
+    }
   } catch {
-    failVoiceMemo(session, 'Speech pack unavailable', 'You can still fill in the chat manually.');
+    if (!prepareLocalVoiceMemo(session)) {
+      showKeyboardDictation(session, true);
+    }
   }
+});
+useKeyboardDictation.addEventListener('click', () => {
+  showKeyboardDictation(voiceSession, true);
+});
+voiceMemoTranscript.addEventListener('input', () => {
+  fillChatFromTranscript.disabled = !voiceMemoTranscript.value.trim();
+});
+fillChatFromTranscript.addEventListener('click', () => {
+  const session = voiceSession;
+  if (!voiceSessionActive(session)) return;
+  const transcript = voiceMemoTranscript.value.trim();
+  if (!transcript) {
+    voiceMemoStatus.textContent = 'Enter or dictate a transcript first.';
+    voiceMemoTranscript.focus({ preventScroll: true });
+    return;
+  }
+  session.phase = 'processing';
+  showVoiceMemoState('Filling in your chat…');
+  cancelVoiceMemo.focus();
+  void completeVoiceTranscript(session, transcript);
 });
 document.getElementById('record-chat-audio').addEventListener('click', openVoiceMemo);
 document.getElementById('voice-from-progress').addEventListener('click', () => {
