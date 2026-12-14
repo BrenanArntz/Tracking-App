@@ -23,6 +23,8 @@
   --activity-accent: #126053;
   --achievement-text: #000;
   --time-accent: #8a481a;
+  --witness-name-accent: var(--green-dark);
+  --witness-count-accent: #315f9d;
   --note-surface: #faf8f2;
   --today-surface: #ffedc9;
   --progress-track: #d5e9e2;
@@ -92,6 +94,8 @@
   --activity-accent: #95d9c2;
   --achievement-text: var(--ink);
   --time-accent: #efba86;
+  --witness-name-accent: var(--green-dark);
+  --witness-count-accent: #9bc7ff;
   --note-surface: #332b21;
   --today-surface: #453522;
   --progress-track: #354e42;
@@ -126,6 +130,8 @@
   --activity-accent: #a8d5bf;
   --achievement-text: var(--ink);
   --time-accent: #eab985;
+  --witness-name-accent: var(--green-dark);
+  --witness-count-accent: #a8c9ef;
   --note-surface: #3b342c;
   --today-surface: #44392b;
   --progress-track: #454b4e;
@@ -164,6 +170,8 @@
   --activity-accent: var(--green-dark);
   --achievement-text: var(--ink);
   --time-accent: #ffbd75;
+  --witness-name-accent: #34d399;
+  --witness-count-accent: #8fc5ff;
   --note-surface: #28211c;
   --today-surface: #38281b;
   --progress-track: #253246;
@@ -4742,15 +4750,11 @@ select option { background: var(--bg-elevated); color: var(--text-primary); }
   color: var(--muted);
   font-size: .8rem;
 }
-:root[data-theme] #home-dashboard-content :is(
-  .witnesses-today-name,
-  .witnesses-today-duration,
-  .witnesses-today-chat-count,
-  .witnesses-today-team,
-  .witnesses-today-team-total
-) {
-  color: var(--text-primary);
-}
+:root[data-theme] #home-dashboard-content .witnesses-today-name { color: var(--witness-name-accent); }
+:root[data-theme] #home-dashboard-content .witnesses-today-duration { color: var(--time-accent); }
+:root[data-theme] #home-dashboard-content .witnesses-today-chat-count { color: var(--witness-count-accent); }
+:root[data-theme] #home-dashboard-content .witnesses-today-team,
+:root[data-theme] #home-dashboard-content .witnesses-today-team-total { color: var(--text-secondary); }
 :root[data-theme] .dashboard-today-chats {
   margin: 0;
   padding: .45rem 0 .75rem;
