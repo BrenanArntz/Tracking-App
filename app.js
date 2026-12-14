@@ -3512,7 +3512,7 @@ function recentChatLocations(logs, group, user, timezone, now = Date.now()) {
   }).sort((first, second) => second.order - first.order);
 }
 
-function eventLocationForChat(events, { group, userId, date, time, timezone }) {
+function eventTitleForChat(events, { group, userId, date, time, timezone }) {
   if (!group || !userId || !date) return '';
   const chatTime = Date.parse(localDateTimeToUTC(date + 'T' + (time || '00:00'), timezone));
   const eligibleEvents = events.filter(event => {
@@ -3532,21 +3532,20 @@ function eventLocationForChat(events, { group, userId, date, time, timezone }) {
   eligibleEvents.sort((first, second) => distance(first) - distance(second)
     || Date.parse(first.datetime) - Date.parse(second.datetime));
   const event = eligibleEvents[0];
-  const meetingPlace = event?.location?.trim() || event?.address?.trim();
-  return meetingPlace ? displayEventLocation(meetingPlace) : event?.title?.trim() || '';
+  return event?.title?.trim() || '';
 }
 
 function autofillChatLocation() {
   if (chatLocationEdited || !currentUser) return;
   const group = getEffectiveGroupName();
   const timezone = chatDateDefaultTimezone || getBrowserTimezone();
-  const eventLocation = eventLocationForChat(getStoredArray(eventCacheKey()), {
+  const eventTitle = eventTitleForChat(getStoredArray(eventCacheKey()), {
     group, timezone, userId: currentUser.authUserId,
     date: document.getElementById('chat-date').value,
     time: document.getElementById('chat-time').value
   });
-  if (eventLocation) {
-    newChatLocationInput.value = eventLocation;
+  if (eventTitle) {
+    newChatLocationInput.value = eventTitle;
     return;
   }
   const now = Date.now();
