@@ -33,8 +33,9 @@ The function uses the Supabase service role key available in the Edge Function e
 The app uses localStorage as a fallback when Supabase is unavailable.
 
 Apply [the chat editor actions migration](supabase/migrations/20261214160000_chat_editor_actions.sql) after the base schema and any hosted team migrations. It enables editing for listed witnesses and eligible team managers, and scopes single-chat deletion to the original submitter, authorized team managers, and super admins.
+Apply [the Super Admin permissions migration](supabase/migrations/20261214162500_super_admin_chat_management.sql) after the chat editor migration to enable chat editing across teams for Super Admins.
 
-Apply [the event audience migration](supabase/migrations/20261214161000_event_audiences.sql) after the base schema and any hosted team and event migrations. Organizers start with their primary team selected. Members can invite current teams. Organizers leading the host team can invite any team or make the event visible to every team, including teams created later. The hosted catalog and RSVP functions enforce the event audience.
+Apply [the event audience migration](supabase/migrations/20261214161000_event_audiences.sql) after the base schema and any hosted team and event migrations. Organizers start with their primary team selected. Super Admins start with the team they are viewing and can edit the audience of events hosted by any team. Members can invite current teams. Organizers leading the host team and Super Admins can invite any team or make the event visible to every team, including teams created later. The hosted catalog and RSVP functions enforce the event audience.
 
 ## Build the prototype
 

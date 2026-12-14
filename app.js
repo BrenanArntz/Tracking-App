@@ -378,7 +378,7 @@ document.querySelector('#dashboard-today-chats .dashboard-section-toggle')?.addE
   content.hidden = !content.hidden;
   toggle.setAttribute('aria-expanded', String(!content.hidden));
 });
-document.getElementById('home-new-chat')?.addEventListener('click', openChatProgressPicker);
+document.getElementById('home-new-chat')?.addEventListener('click', () => openChatProgressPicker());
 
 const homeTeamFilterDialog = document.getElementById('home-team-filter-dialog');
 
@@ -657,20 +657,36 @@ async function loadTeamPhotosFromSupabase() {
   }
 }
 
+async function loadDashboardChatPages(makeQuery) {
+  const logs = [];
+  const pageSize = 1000;
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await makeQuery()
+      .order('created_at', { ascending: false }).order('id')
+      .range(offset, offset + pageSize - 1);
+    if (error || !data) return { data: null, error, incomplete: logs.length > 0 };
+    logs.push(...data);
+    if (data.length < pageSize) return { data: logs, error: null };
+  }
+}
+
 async function loadChatLogsFromSupabase() {
   const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
   if (!supabase) return getStoredArray('evangelism_logs');
+  const user = currentUser;
 
   try {
-    let { data, error } = await supabase.rpc('all_chat_logs_for_dashboard');
-    if (error) {
-      const fallback = currentUser?.role === 'super_admin'
-        ? await supabase.from('chat_logs').select('*, groups!group_id(name)')
-        : await supabase.from('chat_logs').select('*').eq('group_id', await getEffectiveGroupIdAsync());
-      data = fallback.data;
-      error = fallback.error;
+    let { data, error, incomplete } = await loadDashboardChatPages(() => supabase.rpc('all_chat_logs_for_dashboard'));
+    if (currentUser !== user) return [];
+    if (!data && !incomplete) {
+      const isSuperAdmin = user?.role === 'super_admin';
+      const groupId = isSuperAdmin ? null : await getEffectiveGroupIdAsync();
+      ({ data, error } = await loadDashboardChatPages(() => isSuperAdmin
+        ? supabase.from('chat_logs').select('*, groups!group_id(name)')
+        : supabase.from('chat_logs').select('*').eq('group_id', groupId)));
     }
 
+    if (currentUser !== user) return [];
     if (error || !data) {
       console.warn('Supabase chat log query failed:', error ? error.message : 'No data returned.');
       return getStoredArray('evangelism_logs');
@@ -700,6 +716,7 @@ async function loadChatLogsFromSupabase() {
     localStorage.setItem('evangelism_logs', JSON.stringify(mapped));
     return mapped;
   } catch (error) {
+    if (currentUser !== user) return [];
     console.warn('Unable to load chat logs from Supabase, using localStorage fallback.', error);
     return getStoredArray('evangelism_logs');
   }
@@ -757,7 +774,7 @@ async function loadEventsFromSupabase(groupTimezone, isCurrent) {
       const groupName = getEffectiveGroupName();
       const userId = currentUser?.authUserId;
       eventAudienceCatalog = catalog.audience_rules
-        ? { primary_team_id: catalog.primary_team_id, teams: catalog.teams, userId } : null;
+        ? { primaryTeamId: catalog.primary_team_id, activeTeamId: groupId, teams: catalog.teams, userId, groupName } : null;
       refreshEventCreateButton();
       const events = catalog.events.filter(event => (catalog.audience_rules && currentUser?.role !== 'super_admin')
         || event.group_id === groupId || event.team_ids?.includes(groupId) || event.audience_mode === 'everyone')
@@ -1124,57 +1141,58 @@ function ensureUserSession() {
   return true;
 }
 
+// Give the editor the same fields and layout as a new chat, with its own draft.
+const chatEditor = document.getElementById('edit-modal');
+const newChatForm = document.getElementById('tracker-form');
+const editChatForm = newChatForm.cloneNode(true);
+const entryIds = new Set(Array.from(editChatForm.querySelectorAll('[id]'), field => field.id));
+editChatForm.id = 'edit-tracker-form';
+editChatForm.noValidate = true;
+for (const field of editChatForm.querySelectorAll('[id], [for], [aria-controls], [aria-labelledby], [data-suggestions]')) {
+  for (const attribute of ['id', 'for', 'aria-controls', 'aria-labelledby', 'data-suggestions']) {
+    const value = field.getAttribute(attribute);
+    if (entryIds.has(value)) field.setAttribute(attribute, 'edit-' + value);
+  }
+}
+const editControls = document.getElementById('edit-chat-controls');
+const editActions = editChatForm.querySelector('.chat-entry-save-actions');
+editChatForm.querySelector('#edit-record-chat-audio').remove();
+editChatForm.querySelector('#edit-cancel-new-chat').remove();
+editChatForm.querySelector('#edit-save-another-chat').remove();
+editChatForm.querySelector('#edit-clear-chat-photo').remove();
+editChatForm.querySelector('#edit-chat-duration').add(new Option('Not recorded', ''));
+editActions.querySelector('.chat-entry-save').setAttribute('aria-label', 'Save changes');
+editActions.querySelector('.chat-entry-save').title = 'Save changes';
+editActions.querySelector('.chat-entry-save').after(editControls.querySelector('#close-modal-btn'), editControls.querySelector('#delete-edited-chat'));
+editChatForm.querySelector('.chat-entry-church-row').after(editControls.querySelector('#view-edit-chat-photo'));
+const editChatErrors = document.createElement('ul');
+editChatErrors.className = 'field-errors';
+editChatErrors.setAttribute('aria-live', 'polite');
+editChatForm.querySelector('.chat-entry-footer').before(editChatErrors);
+editChatForm.append(editControls.querySelector('#edit-chat-status'));
+editControls.replaceWith(editChatForm);
+
 document.getElementById('chat-progress').addEventListener('change', () => {
   syncLogCounters(false);
   updateChatProgressTrigger();
 });
-document.getElementById('edit-chat-progress').addEventListener('change', () => syncLogCounters(true));
+document.getElementById('edit-chat-progress').addEventListener('change', () => {
+  syncLogCounters(true);
+  updateChatProgressTrigger('edit-');
+});
 
-function handlePhotoDelete(isEdit = false) {
-  const photoInput = document.getElementById(isEdit ? 'edit-chat-photo' : 'chat-photo');
-  const clearButton = document.getElementById(isEdit ? 'clear-edit-chat-photo' : 'clear-chat-photo');
-  const deleteFlag = document.getElementById(isEdit ? 'edit-chat-photo-delete' : 'chat-photo-delete');
-  const previewWrap = document.getElementById('edit-photo-preview-wrap');
-  const previewImage = document.getElementById('edit-photo-preview');
-
-  if (!photoInput || !clearButton || !deleteFlag) return;
-
-  photoInput.value = '';
-  deleteFlag.value = 'true';
-  clearButton.style.display = 'none';
-
-  if (previewWrap && previewImage) {
-    previewWrap.style.display = 'none';
-    previewImage.src = '';
-  }
-
-}
-
-function bindPhotoControls() {
-  const photoInput = document.getElementById('chat-photo');
-  const clearButton = document.getElementById('clear-chat-photo');
-  if (photoInput && clearButton) {
-    photoInput.addEventListener('change', () => {
-      const deleteFlag = document.getElementById('chat-photo-delete');
-      if (deleteFlag) deleteFlag.value = 'false';
-      clearButton.style.display = photoInput.files && photoInput.files[0] ? 'inline-flex' : 'none';
-    });
-    clearButton.addEventListener('click', () => handlePhotoDelete(false));
-  }
-
-  const editPhotoInput = document.getElementById('edit-chat-photo');
-  const editClearButton = document.getElementById('clear-edit-chat-photo');
-  if (editPhotoInput && editClearButton) {
-    editPhotoInput.addEventListener('change', () => {
-      const deleteFlag = document.getElementById('edit-chat-photo-delete');
-      if (deleteFlag) deleteFlag.value = 'false';
-      editClearButton.style.display = editPhotoInput.files && editPhotoInput.files[0] ? 'inline-flex' : 'none';
-    });
-    editClearButton.addEventListener('click', () => handlePhotoDelete(true));
-  }
-}
-
-bindPhotoControls();
+const newChatPhoto = document.getElementById('chat-photo');
+const clearNewChatPhoto = document.getElementById('clear-chat-photo');
+const newChatPhotoDelete = document.getElementById('chat-photo-delete');
+newChatPhoto.addEventListener('change', () => {
+  newChatPhotoDelete.value = 'false';
+  clearNewChatPhoto.style.display = newChatPhoto.files.length ? 'inline-flex' : 'none';
+});
+clearNewChatPhoto.addEventListener('click', () => {
+  newChatPhoto.value = '';
+  newChatPhotoDelete.value = 'true';
+  clearNewChatPhoto.style.display = 'none';
+});
 
 function fileToDataUrl(file) {
   return new Promise((resolve, reject) => {
@@ -1629,7 +1647,7 @@ function normalizeWitnessNames(names) {
 
 function toggleAdditionalEvangelists(isEdit, show) {
   const input = document.getElementById(isEdit ? 'edit-additional-evangelists' : 'additional-evangelists');
-  const button = document.getElementById(isEdit ? 'show-edit-additional-evangelists' : 'show-additional-evangelists');
+  const button = document.getElementById(isEdit ? 'edit-show-additional-evangelists' : 'show-additional-evangelists');
   if (!input || !button) return;
 
   input.style.display = show ? 'block' : 'none';
@@ -1649,8 +1667,8 @@ function syncLogCounters(isEdit = false) {
   const showHeard = progressValue >= 4 && progressValue <= 7;
   const showProfessed = progressValue === 7;
 
-  heardRow.style.display = showHeard ? (isEdit ? 'block' : '') : 'none';
-  professedRow.style.display = showProfessed ? (isEdit ? 'block' : '') : 'none';
+  heardRow.style.display = showHeard ? '' : 'none';
+  professedRow.style.display = showProfessed ? '' : 'none';
 
   if (showHeard && Number(heardInput.value || 0) < 1) {
     heardInput.value = 1;
@@ -1663,9 +1681,10 @@ function syncLogCounters(isEdit = false) {
 }
 
 function syncWitnessProfessionCounts(changedInput = null) {
-  const heardInput = document.getElementById('heard-gospel-count');
-  const professedInput = document.getElementById('professed-count');
-  const professedRow = document.getElementById('professed-row');
+  const prefix = changedInput?.closest('#edit-tracker-form') ? 'edit-' : '';
+  const heardInput = document.getElementById(prefix + 'heard-gospel-count');
+  const professedInput = document.getElementById(prefix + 'professed-count');
+  const professedRow = document.getElementById(prefix + 'professed-row');
   if (!heardInput || !professedInput || professedRow?.style.display === 'none') return;
 
   const normalize = (input) => {
@@ -1691,8 +1710,7 @@ function syncWitnessProfessionCounts(changedInput = null) {
   }
 }
 
-for (const inputId of ['professed-count', 'heard-gospel-count']) {
-  const countInput = document.getElementById(inputId);
+for (const countInput of document.querySelectorAll('.chat-entry-counts input[type="number"]')) {
   countInput?.addEventListener('click', () => countInput.select());
   countInput?.addEventListener('input', () => {
     if (countInput.value !== '') syncWitnessProfessionCounts(countInput);
@@ -1822,14 +1840,11 @@ const chatProgressPicker = document.getElementById('chat-progress-picker');
 const recentWitnessChatsDialog = document.getElementById('recent-witness-chats-dialog');
 const chatProgressSelect = document.getElementById('chat-progress');
 const chatProgressTrigger = document.getElementById('chat-progress-trigger');
-const chatProgressTriggerLabel = document.getElementById('chat-progress-trigger-label');
+let chatProgressTarget = '';
 const chatProgressOptions = Array.from(document.querySelectorAll('[data-chat-progress-choice]'));
 const chatDateTimePicker = document.getElementById('chat-date-time-picker');
 const chatDateTimeEditorForm = document.getElementById('chat-date-time-editor-form');
-const chatDateTimeTrigger = document.getElementById('chat-date-time-trigger');
 const chatDurationSelect = document.getElementById('chat-duration');
-const chatDurationTrigger = document.getElementById('chat-duration-trigger');
-const chatDurationLabel = document.getElementById('chat-duration-label');
 
 // Keep dashboard summaries on Home, the personal goal on Account, and the full log on its own tab.
 const homeDashboardContent = document.getElementById('home-dashboard-content');
@@ -1852,7 +1867,8 @@ if (teamLogDisclosure && fullChatLogSlot) {
 updateChatProgressTrigger();
 renderChatDateTime();
 renderChatDuration();
-chatProgressTrigger.addEventListener('click', openChatProgressPicker);
+chatProgressTrigger.addEventListener('click', () => openChatProgressPicker());
+document.getElementById('edit-chat-progress-trigger').addEventListener('click', () => openChatProgressPicker('edit-'));
 document.getElementById('close-chat-progress-picker').addEventListener('click', () => chatProgressPicker.close());
 document.getElementById('close-recent-witness-chats').addEventListener('click', () => recentWitnessChatsDialog.close());
 document.querySelectorAll('dialog').forEach(dialog => {
@@ -2202,30 +2218,33 @@ document.addEventListener('visibilitychange', () => {
 
 chatProgressOptions.forEach(choice => {
   choice.addEventListener('click', () => {
-    chatProgressSelect.value = choice.dataset.chatProgressChoice;
-    chatProgressSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    const target = document.getElementById(chatProgressTarget + 'chat-progress');
+    target.value = choice.dataset.chatProgressChoice;
+    target.dispatchEvent(new Event('change', { bubbles: true }));
     chatProgressPicker.close();
+    if (chatProgressTarget) return;
     switchTab('tab-tracker');
     window.scrollTo({ top: 0, behavior: 'smooth' });
     document.getElementById('chat-entry-title').focus({ preventScroll: true });
   });
 });
-chatDurationTrigger.addEventListener('click', () => {
-  const currentIndex = chatLengthOptions.findIndex(([value]) => value === chatDurationSelect.value);
-  const next = chatLengthOptions[(currentIndex + 1) % chatLengthOptions.length];
-  chatDurationSelect.value = next[0];
-  renderChatDuration();
-});
-document.getElementById('choose-chat-photo').addEventListener('click', () => {
-  document.getElementById('chat-photo').click();
-});
-const chatPhotoField = document.getElementById('chat-photo-field');
+for (const prefix of ['', 'edit-']) {
+  document.getElementById(prefix + 'chat-duration-trigger').addEventListener('click', () => {
+    const duration = document.getElementById(prefix + 'chat-duration');
+    duration.selectedIndex = (duration.selectedIndex + 1) % duration.options.length;
+    renderChatDuration(prefix);
+  });
+  document.getElementById(prefix + 'choose-chat-photo').addEventListener('click', () => {
+    document.getElementById(prefix + 'chat-photo').click();
+  });
+}
 const compactChatPhotoLayout = window.matchMedia('(pointer: coarse), (max-width: 480px)');
 function updateChatPhotoLayout() {
-  const target = document.querySelector(compactChatPhotoLayout.matches
-    ? '.chat-entry-name-field'
-    : '.chat-entry-church-row');
-  if (target && chatPhotoField?.parentElement !== target) target.append(chatPhotoField);
+  for (const form of [newChatForm, editChatForm]) {
+    const photo = form.querySelector('.chat-entry-photo-field');
+    const target = form.querySelector(compactChatPhotoLayout.matches ? '.chat-entry-name-field' : '.chat-entry-church-row');
+    if (photo.parentElement !== target) target.append(photo);
+  }
 }
 compactChatPhotoLayout.addEventListener('change', updateChatPhotoLayout);
 updateChatPhotoLayout();
@@ -2386,6 +2405,10 @@ logoutBtn.addEventListener('click', async () => {
   }
   localStorage.removeItem(STAY_SIGNED_IN_KEY);
   currentUser = null;
+  homeStreakHistory = null;
+  renderHomeStreak();
+  clearTimeout(chatLocationExpiration);
+  document.getElementById('person-name').value = '';
   invalidateAdminAccountSetupStatuses();
   adminGroupState.dirty = true;
   adminGroupState.initialized = false;
@@ -2476,6 +2499,7 @@ async function showDashboard() {
     return;
   }
 
+  renderHomeStreak();
   restoreAppearance(currentUser.authUserId);
   authScreen.classList.remove('active');
   dashboardScreen.classList.add('active');
@@ -2647,6 +2671,7 @@ function switchTab(tabId) {
   window.scrollTo({ top: 0, behavior: 'instant' });
   if (tabId === 'tab-tracker') autofillChatLocation();
   else showChurchSuggestions(false);
+  if (tabId === 'tab-home') renderHomeStreak();
   if (tabId === 'tab-account') renderAccountTab();
   if (tabId === 'tab-admin') renderOwnerOperations();
   if (tabId === 'tab-calendar' && currentUser) void renderCalendar();
@@ -3294,6 +3319,7 @@ document.getElementById('profile-form')?.addEventListener('submit', async event 
 const appearances = [
   { theme: 'light', name: 'Light', icon: '#sun-icon' },
   { theme: 'dark', name: 'Dark', icon: '#moon-icon' },
+  { theme: 'charcoal', name: 'Charcoal Dark', icon: '#charcoal-dark-icon' },
   { theme: 'classic', name: 'Classic Dark', icon: '#classic-dark-icon' }
 ];
 const appearanceButton = document.getElementById('cycle-appearance');
@@ -3302,13 +3328,13 @@ const appearanceStorageKey = 'evangelism_theme';
 let appearanceIndex = 0;
 
 function renderAppearance() {
-  const { theme, name } = appearances[appearanceIndex];
+  const { theme, name, icon } = appearances[appearanceIndex];
   const next = appearances[(appearanceIndex + 1) % appearances.length];
   const root = document.documentElement;
   root.dataset.theme = theme;
   document.querySelector('meta[name="theme-color"]')
     ?.setAttribute('content', getComputedStyle(root).getPropertyValue('--wash').trim());
-  appearanceIcon.setAttribute('href', next.icon);
+  appearanceIcon.setAttribute('href', icon);
   const description = `${name} theme. Switch to ${next.name}.`;
   appearanceButton.setAttribute('aria-label', description);
   appearanceButton.title = description;
@@ -3333,16 +3359,17 @@ appearanceButton.addEventListener('click', () => {
   if (currentUser?.authUserId) localStorage.setItem(`${appearanceStorageKey}:${currentUser.authUserId}`, theme);
 });
 
-function updateChatProgressTrigger() {
+function updateChatProgressTrigger(prefix = '') {
+  const progress = document.getElementById(prefix + 'chat-progress').value;
   const selectedChoice = chatProgressOptions.find(choice => (
-    choice.dataset.chatProgressChoice === chatProgressSelect.value
+    choice.dataset.chatProgressChoice === progress
   ));
-  if (!selectedChoice) throw new Error(`Unknown chat progress value: ${chatProgressSelect.value}`);
+  if (!selectedChoice) return;
 
   const icon = selectedChoice.querySelector('.chat-progress-option-icon').textContent;
   const label = selectedChoice.querySelector('.chat-progress-option-label').textContent;
-  chatProgressTriggerLabel.textContent = `${chatProgressSelect.value} ${icon} ${label}`;
-  chatProgressTrigger.setAttribute('aria-label', `Conversation progress: ${label}. Change progress`);
+  document.getElementById(prefix + 'chat-progress-trigger-label').textContent = `${progress} ${icon} ${label}`;
+  document.getElementById(prefix + 'chat-progress-trigger').setAttribute('aria-label', `Conversation progress: ${label}. Change progress`);
 }
 
 function formatChatTime(value) {
@@ -3354,32 +3381,35 @@ function formatChatTime(value) {
   });
 }
 
-function renderChatDateTime() {
-  const date = document.getElementById('chat-date').value;
-  const time = document.getElementById('chat-time').value;
+function renderChatDateTime(prefix = '') {
+  const date = document.getElementById(prefix + 'chat-date').value;
+  const time = document.getElementById(prefix + 'chat-time').value;
   const dateLabel = date
     ? new Date(`${date}T12:00:00`).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })
     : 'Choose date';
   const timeLabel = formatChatTime(time) || 'Choose time';
-  document.getElementById('chat-date-value').textContent = dateLabel;
-  document.getElementById('chat-time-value').textContent = timeLabel;
-  chatDateTimeTrigger.setAttribute('aria-label', `Chat date and time: ${dateLabel}, ${timeLabel}. Edit date and time`);
+  document.getElementById(prefix + 'chat-date-value').textContent = dateLabel;
+  document.getElementById(prefix + 'chat-time-value').textContent = timeLabel;
+  document.getElementById(prefix + 'chat-date-time-trigger').setAttribute('aria-label', `Chat date and time: ${dateLabel}, ${timeLabel}. Edit date and time`);
 }
 
-function renderChatDuration() {
-  const label = chatLengthLabels.get(chatDurationSelect.value);
-  if (!label) throw new Error(`Unknown chat length value: ${chatDurationSelect.value}`);
-  chatDurationLabel.textContent = label;
-  chatDurationTrigger.setAttribute('aria-label', `Chat length: ${label}. Show next length`);
+function renderChatDuration(prefix = '') {
+  const duration = document.getElementById(prefix + 'chat-duration');
+  const label = duration.selectedOptions[0]?.textContent || 'Not recorded';
+  document.getElementById(prefix + 'chat-duration-label').textContent = label;
+  document.getElementById(prefix + 'chat-duration-trigger').setAttribute('aria-label', `Chat length: ${label}. Show next length`);
 }
 
-function openChatProgressPicker() {
+function openChatProgressPicker(prefix = '') {
+  if (chatProgressPicker.open) return;
+  chatProgressTarget = prefix;
+  document.getElementById('voice-from-progress').hidden = Boolean(prefix);
+  const current = document.getElementById(prefix + 'chat-progress').value;
   chatProgressOptions.forEach(choice => {
-    // Match the backup: opening the picker does not imply that "No progress"
-    // was deliberately selected. The current value remains in the form field.
-    choice.setAttribute('aria-pressed', 'false');
+    const selected = prefix && choice.dataset.chatProgressChoice === current;
+    choice.setAttribute('aria-pressed', String(Boolean(selected)));
   });
-  if (!chatProgressPicker.open) chatProgressPicker.showModal();
+  chatProgressPicker.showModal();
 }
 
 async function refreshChatDateDefault(force = false) {
@@ -3407,58 +3437,117 @@ async function refreshChatDateDefault(force = false) {
 
 const newChatLocationInput = document.getElementById('chat-location');
 let chatLocationEdited = false;
-const chatChurchInput = document.getElementById('chat-church');
-const chatChurchHeading = document.getElementById('chat-church-heading');
-const chatChurchOptions = document.getElementById('chat-church-options');
-const chatChurchRow = chatChurchOptions.parentElement;
+let chatLocationExpiration;
+const chatLocationRecallWindow = 2 * 60 * 60 * 1000;
 const chatPointerCanHover = window.matchMedia('(hover: hover) and (pointer: fine)');
 
-function showChurchSuggestions(show) {
-  chatChurchOptions.hidden = !show;
-  chatChurchHeading.setAttribute('aria-expanded', String(show));
+function dismissedSuggestionKey(kind) {
+  return `gowitness-dismissed-suggestions:${currentUser?.authUserId}:${kind}`;
 }
 
-chatChurchHeading.addEventListener('click', () => showChurchSuggestions(chatChurchOptions.hidden));
-for (const type of ['focus', 'click']) {
-  chatChurchInput.addEventListener(type, () => {
-    if (chatPointerCanHover.matches) showChurchSuggestions(true);
+function dismissedSuggestions(kind) {
+  return new Set(getStoredArray(dismissedSuggestionKey(kind)));
+}
+
+function dismissSuggestion(kind, value) {
+  if (!currentUser?.authUserId) return;
+  const dismissed = dismissedSuggestions(kind);
+  dismissed.add(normalizeChatParticipant(value));
+  localStorage.setItem(dismissedSuggestionKey(kind), JSON.stringify([...dismissed]));
+}
+
+function suggestionRow(value, onChoose, onDismiss, inGrid = false) {
+  const row = document.createElement('div');
+  row.className = 'suggestion-row';
+  if (inGrid) row.setAttribute('role', 'row');
+  const choice = document.createElement('button');
+  choice.type = 'button';
+  choice.className = 'suggestion-choice';
+  choice.textContent = value;
+  choice.addEventListener('click', () => onChoose(value));
+  const dismiss = document.createElement('button');
+  dismiss.type = 'button';
+  dismiss.className = 'suggestion-dismiss';
+  dismiss.textContent = '×';
+  dismiss.setAttribute('aria-label', `Dismiss suggestion: ${value}`);
+  dismiss.title = 'Dismiss suggestion';
+  dismiss.addEventListener('click', () => onDismiss(value));
+  for (const button of [choice, dismiss]) {
+    if (inGrid) {
+      const cell = document.createElement('div');
+      cell.setAttribute('role', 'gridcell');
+      cell.append(button);
+      row.append(cell);
+    } else row.append(button);
+  }
+  return row;
+}
+
+function showChurchSuggestions(show, prefix = '') {
+  document.getElementById(prefix + 'chat-church-options').hidden = !show;
+  document.getElementById(prefix + 'chat-church-heading').setAttribute('aria-expanded', String(show));
+}
+
+for (const prefix of ['', 'edit-']) {
+  const field = document.getElementById(prefix + 'chat-church');
+  const heading = document.getElementById(prefix + 'chat-church-heading');
+  const options = document.getElementById(prefix + 'chat-church-options');
+  const row = options.parentElement;
+  const choices = [...options.querySelectorAll('button')].map(button => button.textContent);
+  const choose = value => {
+    field.value = value;
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    heading.focus({ preventScroll: true });
+    showOptions(false);
+  };
+  const dismiss = value => {
+    dismissSuggestion('church', value);
+    showOptions(true);
+    (options.querySelector('.suggestion-choice') || heading).focus({ preventScroll: true });
+  };
+  const showOptions = show => {
+    if (show) {
+      const excluded = dismissedSuggestions('church');
+      options.replaceChildren(...choices.filter(value => !excluded.has(normalizeChatParticipant(value)))
+        .map(value => suggestionRow(value, choose, dismiss)));
+    }
+    showChurchSuggestions(show && options.childElementCount > 0, prefix);
+  };
+  heading.addEventListener('click', () => showOptions(options.hidden));
+  for (const type of ['focus', 'click']) {
+    field.addEventListener(type, () => {
+      if (chatPointerCanHover.matches) showOptions(true);
+    });
+  }
+  row.addEventListener('focusout', event => {
+    if (event.relatedTarget && !row.contains(event.relatedTarget)) showOptions(false);
+  });
+  row.addEventListener('keydown', event => {
+    if (event.key === 'ArrowDown' && [heading, field].includes(event.target)) {
+      event.preventDefault();
+      showOptions(true);
+      options.querySelector('button')?.focus();
+    } else if (event.key === 'Escape' && !options.hidden) {
+      event.preventDefault();
+      showOptions(false);
+      if (options.contains(event.target)) heading.focus();
+    }
+  });
+  document.addEventListener('click', event => {
+    if (!event.composedPath().includes(row)) showOptions(false);
   });
 }
-chatChurchOptions.addEventListener('click', event => {
-  const option = event.target.closest('button');
-  if (!option) return;
-  chatChurchInput.value = option.textContent;
-  chatChurchHeading.focus({ preventScroll: true });
-  showChurchSuggestions(false);
-});
-chatChurchRow.addEventListener('focusout', event => {
-  if (event.relatedTarget && !chatChurchRow.contains(event.relatedTarget)) showChurchSuggestions(false);
-});
-chatChurchRow.addEventListener('keydown', event => {
-  if (event.key === 'ArrowDown' && [chatChurchHeading, chatChurchInput].includes(event.target)) {
-    event.preventDefault();
-    showChurchSuggestions(true);
-    chatChurchOptions.querySelector('button')?.focus();
-  } else if (event.key === 'Escape' && !chatChurchOptions.hidden) {
-    event.preventDefault();
-    showChurchSuggestions(false);
-    if (chatChurchOptions.contains(event.target)) chatChurchHeading.focus();
-  }
-});
-document.addEventListener('click', event => {
-  if (!chatChurchRow.contains(event.target)) showChurchSuggestions(false);
-});
 
-function recentChatLocations(logs, group, user, timezone, now = Date.now()) {
+function recentChatLocations(logs, group, user, timezone, { now = Date.now(), includeEmpty = false } = {}) {
   if (!group) return [];
   const userKeys = user && new Set([user.authUserId, user.name, user.fullName].filter(Boolean).map(normalizeChatParticipant));
   return logs.flatMap(log => {
-    const location = log.location?.trim();
-    if (!location || log.groupName !== group) return [];
+    const location = log.location?.trim() || '';
+    if ((!includeEmpty && !location) || log.groupName !== group) return [];
     const people = [log.authorId || log.authorName, ...(log.evangelists || [])];
     if (userKeys && !people.some(person => userKeys.has(normalizeChatParticipant(person)))) return [];
     const created = Date.parse(log.createdAt);
-    // A late entry with no recorded time cannot qualify for the 12-hour default.
+    // A backdated entry with no recorded time has no reliable time for autofill.
     const sameDayAsEntry = Number.isFinite(created)
       && (!log.date || log.date === formatDateForTimezone(new Date(created), timezone));
     const hasLogTime = /^\d{4}-\d{2}-\d{2}$/.test(log.date || '')
@@ -3496,6 +3585,7 @@ function eventLocationForChat(events, { group, userId, date, time, timezone }) {
 }
 
 function autofillChatLocation() {
+  clearTimeout(chatLocationExpiration);
   if (chatLocationEdited || !currentUser) return;
   const group = getEffectiveGroupName();
   const timezone = chatDateDefaultTimezone || getBrowserTimezone();
@@ -3509,11 +3599,13 @@ function autofillChatLocation() {
     return;
   }
   const now = Date.now();
-  const cutoff = now - 12 * 60 * 60 * 1000;
-  const previous = recentChatLocations(getStoredArray('evangelism_logs'), group, currentUser, timezone, now)
-    .find(entry => entry.recorded > cutoff);
-  const nextLocation = previous?.location || '';
+  const previous = recentChatLocations(getStoredArray('evangelism_logs'), group, currentUser, timezone, { now, includeEmpty: true })[0];
+  const expiresAt = previous?.recorded + chatLocationRecallWindow;
+  const usable = previous?.location && expiresAt > now
+    && !dismissedSuggestions('location').has(normalizeChatParticipant(previous.location));
+  const nextLocation = usable ? previous.location : '';
   if (newChatLocationInput.value !== nextLocation) newChatLocationInput.value = nextLocation;
+  if (usable) chatLocationExpiration = setTimeout(autofillChatLocation, expiresAt - now);
 }
 
 function closeChatLocationSuggestions(input) {
@@ -3534,27 +3626,29 @@ function showChatLocationSuggestions(input, search = '') {
   const logs = getStoredArray('evangelism_logs');
   const group = getEffectiveGroupName();
   const timezone = chatDateDefaultTimezone || getBrowserTimezone();
-  const query = search.trim().toLocaleLowerCase();
+  const query = normalizeChatParticipant(search);
+  list.dataset.search = query;
+  const excluded = dismissedSuggestions('location');
   const seen = new Set();
   const matches = [];
   const user = input === newChatLocationInput ? currentUser : null;
   for (const { location } of recentChatLocations(logs, group, user, timezone)) {
-    const key = location.toLocaleLowerCase();
-    if (!key.includes(query) || seen.has(key)) continue;
+    const key = normalizeChatParticipant(location);
+    if (!key.includes(query) || seen.has(key) || excluded.has(key)) continue;
     seen.add(key);
     matches.push(location);
     if (matches.length === 5) break;
   }
   const options = matches.map((location, index) => {
-    const option = document.createElement('button');
-    option.type = 'button';
-    option.className = 'location-suggestion';
-    option.id = `${list.id}-option-${index}`;
-    option.setAttribute('role', 'option');
-    option.setAttribute('aria-selected', 'false');
-    option.tabIndex = -1;
-    option.textContent = location;
-    return option;
+    const row = suggestionRow(location, value => chooseChatLocation(input, value), value => {
+      dismissChatLocation(input, value, query);
+    }, true);
+    row.firstElementChild.id = `${list.id}-option-${index}`;
+    row.firstElementChild.setAttribute('aria-selected', 'false');
+    const choice = row.querySelector('.suggestion-choice');
+    choice.classList.add('location-suggestion');
+    choice.tabIndex = -1;
+    return row;
   });
   list.replaceChildren(...options);
   if (!options.length) {
@@ -3567,11 +3661,18 @@ function showChatLocationSuggestions(input, search = '') {
   input.dataset.activeIndex = '-1';
 }
 
-function chooseChatLocation(input, option) {
-  input.value = option.textContent;
+function chooseChatLocation(input, value) {
+  input.value = value;
   if (input === newChatLocationInput) chatLocationEdited = true;
   input.focus({ preventScroll: true });
   closeChatLocationSuggestions(input);
+}
+
+function dismissChatLocation(input, value, search) {
+  dismissSuggestion('location', value);
+  if (input === newChatLocationInput) autofillChatLocation();
+  input.focus({ preventScroll: true });
+  showChatLocationSuggestions(input, search);
 }
 
 document.addEventListener('input', event => {
@@ -3583,7 +3684,9 @@ document.addEventListener('input', event => {
 
 document.addEventListener('focusin', event => {
   const input = event.target.closest('.chat-location-input');
-  if (input) showChatLocationSuggestions(input);
+  if (!input) return;
+  if (input === newChatLocationInput && input.value) input.select();
+  showChatLocationSuggestions(input);
 });
 
 document.addEventListener('keydown', event => {
@@ -3611,17 +3714,18 @@ document.addEventListener('keydown', event => {
     input.dataset.activeIndex = String(nextIndex);
     options.forEach((option, index) => {
       const isActive = index === nextIndex;
-      option.setAttribute('aria-selected', String(isActive));
+      option.parentElement.setAttribute('aria-selected', String(isActive));
       option.classList.toggle('is-active', isActive);
     });
-    input.setAttribute('aria-activedescendant', options[nextIndex].id);
+    input.setAttribute('aria-activedescendant', options[nextIndex].parentElement.id);
     options[nextIndex].scrollIntoView({ block: 'nearest' });
-  } else if (event.key === 'Enter' && !list.hidden) {
+  } else if (['Enter', 'Delete'].includes(event.key) && !list.hidden) {
     const activeIndex = Number(input.dataset.activeIndex || -1);
-    const option = list.children[activeIndex];
+    const option = list.children[activeIndex]?.querySelector('.location-suggestion');
     if (option) {
       event.preventDefault();
-      chooseChatLocation(input, option);
+      if (event.key === 'Delete') dismissChatLocation(input, option.textContent, list.dataset.search);
+      else chooseChatLocation(input, option.textContent);
     }
   }
 });
@@ -3631,24 +3735,20 @@ document.addEventListener('pointerdown', event => {
 });
 
 document.addEventListener('focusout', event => {
-  const input = event.target.closest('.chat-location-input');
-  if (input && !input.closest('.location-autocomplete').contains(event.relatedTarget)) closeChatLocationSuggestions(input);
+  const wrapper = event.target.closest('.location-autocomplete');
+  if (wrapper && !wrapper.contains(event.relatedTarget)) {
+    const input = wrapper.querySelector('.chat-location-input');
+    if (input) closeChatLocationSuggestions(input);
+  }
 });
 
 document.addEventListener('click', event => {
-  const suggestion = event.target.closest('.location-suggestion');
-  if (suggestion) {
-    const wrapper = suggestion.closest('.location-autocomplete');
-    const input = wrapper && wrapper.querySelector('.chat-location-input');
-    if (input) chooseChatLocation(input, suggestion);
-    return;
-  }
-
   if (event.target === newChatLocationInput) {
-    if (!chatLocationEdited && newChatLocationInput.value) newChatLocationInput.select();
+    if (newChatLocationInput.value) newChatLocationInput.select();
     showChatLocationSuggestions(newChatLocationInput);
   }
-  if (!event.target.closest('.location-autocomplete')) {
+  const insideLocationField = event.composedPath().some(node => node instanceof Element && node.matches('.location-autocomplete'));
+  if (!insideLocationField) {
     document.querySelectorAll('.chat-location-input').forEach(closeChatLocationSuggestions);
   }
 });
@@ -3656,7 +3756,7 @@ document.addEventListener('click', event => {
 document.getElementById('chat-date').addEventListener('change', () => autofillChatLocation());
 document.getElementById('edit-chat-date').addEventListener('change', event => {
   const date = event.target.value;
-  if (!date) return;
+  if (!date || document.getElementById('edit-chat-location').value.trim()) return;
   const matchingEvent = getStoredArray(eventCacheKey()).find(item => (
     item.groupName === getEffectiveGroupName() && !eventIsCanceled(item) && item.datetime
     && formatDateForTimezone(new Date(item.datetime), item.timezone || getBrowserTimezone()) === date
@@ -3667,13 +3767,14 @@ document.getElementById('show-additional-evangelists').addEventListener('click',
   const input = document.getElementById('additional-evangelists');
   toggleAdditionalEvangelists(false, input.style.display === 'none');
 });
-document.getElementById('show-edit-additional-evangelists').addEventListener('click', () => {
+document.getElementById('edit-show-additional-evangelists').addEventListener('click', () => {
   const input = document.getElementById('edit-additional-evangelists');
   toggleAdditionalEvangelists(true, input.style.display === 'none');
 });
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden || !currentUser) return;
+  renderHomeStreak();
   void refreshChatDateDefault().then(autofillChatLocation);
   if (document.getElementById('tab-calendar').classList.contains('active')) {
     void syncPendingEventRsvps().then(renderCalendar);
@@ -3685,7 +3786,7 @@ function renderEvangelistCheckboxes(container = document.getElementById('evangel
   if (!ensureUserSession()) return;
 
   const addButtonId = container.id === 'edit-evangelists-checkbox-group'
-    ? 'show-edit-additional-evangelists'
+    ? 'edit-show-additional-evangelists'
     : 'show-additional-evangelists';
   const addButton = document.getElementById(addButtonId);
   if (addButton && addButton.parentElement === container) container.removeChild(addButton);
@@ -3699,7 +3800,7 @@ function renderEvangelistCheckboxes(container = document.getElementById('evangel
   container.innerHTML = '';
   localMembers.forEach(member => {
     const isCurrentUser = member.authUserId === currentUser.authUserId;
-    const isChecked = selected.length > 0
+    const isChecked = selected.length > 0 || container.id === 'edit-evangelists-checkbox-group'
       ? selected.includes(member.authUserId || member.name) || selected.includes(member.name)
       : isCurrentUser;
 
@@ -3713,16 +3814,16 @@ function renderEvangelistCheckboxes(container = document.getElementById('evangel
   });
 
   if (addButton) container.appendChild(addButton);
-  if (container.id === 'evangelists-checkbox-group') {
-    const toggle = document.getElementById('toggle-evangelists');
-    const selectedWitnesses = [...container.querySelectorAll('input[type="checkbox"]:checked')]
-      .filter(checkbox => checkbox.value !== currentUser?.authUserId).length;
-    if (toggle) {
-      const label = selectedWitnesses ? `Add witnesses, ${selectedWitnesses} selected` : 'Add witnesses';
-      toggle.setAttribute('aria-label', label);
-      toggle.title = label;
-    }
-  }
+  const toggle = document.getElementById(container.id === 'edit-evangelists-checkbox-group' ? 'edit-toggle-evangelists' : 'toggle-evangelists');
+  updateWitnessButton(container, toggle);
+}
+
+function updateWitnessButton(container, button) {
+  const selected = [...container.querySelectorAll('input[type="checkbox"]:checked')]
+    .filter(input => input.value !== currentUser?.authUserId).length;
+  const label = selected ? `Add witnesses, ${selected} selected` : 'Add witnesses';
+  button.setAttribute('aria-label', label);
+  button.title = label;
 }
 
 // --- LOG CREATION & RENDER ---
@@ -3869,6 +3970,7 @@ document.getElementById('tracker-form').addEventListener('submit', async (e) => 
     witnessToggle.title = 'Add witnesses';
   }
   await renderLogs();
+  void renderTeamAchievements(getStoredArray('evangelism_logs'));
   await renderWitnessesToday();
   if (saveAndContinue) {
     switchTab('tab-tracker');
@@ -3878,33 +3980,26 @@ document.getElementById('tracker-form').addEventListener('submit', async (e) => 
   }
 });
 
-document.getElementById('toggle-evangelists')?.addEventListener('click', event => {
-  const button = event.currentTarget;
-  const roster = document.getElementById('chat-entry-participants');
-  const checkboxes = document.getElementById('evangelists-checkbox-group');
-  if (!roster || !checkboxes) return;
-  roster.hidden = !roster.hidden;
-  button.setAttribute('aria-expanded', String(!roster.hidden));
-  if (!roster.hidden) {
-    checkboxes.querySelector('input[type="checkbox"]')?.focus({ preventScroll: true });
-  } else {
-    button.focus({ preventScroll: true });
-  }
-});
+for (const prefix of ['', 'edit-']) {
+  const button = document.getElementById(prefix + 'toggle-evangelists');
+  const roster = document.getElementById(prefix + 'chat-entry-participants');
+  const checkboxes = document.getElementById(prefix + 'evangelists-checkbox-group');
+  button.addEventListener('click', () => {
+    roster.hidden = !roster.hidden;
+    button.setAttribute('aria-expanded', String(!roster.hidden));
+    if (!roster.hidden) checkboxes.querySelector('input[type="checkbox"]')?.focus({ preventScroll: true });
+    else button.focus({ preventScroll: true });
+  });
+  checkboxes.addEventListener('change', event => {
+    if (!event.target.matches('input[type="checkbox"]')) return;
+    updateWitnessButton(checkboxes, button);
+  });
+}
 
-document.getElementById('evangelists-checkbox-group')?.addEventListener('change', event => {
-  if (!event.target.matches('input[type="checkbox"]')) return;
-  const total = [...document.querySelectorAll('#evangelists-checkbox-group input[type="checkbox"]:checked')]
-    .filter(checkbox => checkbox.value !== currentUser?.authUserId).length;
-  const button = document.getElementById('toggle-evangelists');
-  if (button) {
-    const label = total ? `Add witnesses, ${total} selected` : 'Add witnesses';
-    button.setAttribute('aria-label', label);
-    button.title = label;
-  }
+document.getElementById('cancel-new-chat')?.addEventListener('click', () => {
+  document.getElementById('person-name').value = '';
+  switchTab('tab-home');
 });
-
-document.getElementById('cancel-new-chat')?.addEventListener('click', () => switchTab('tab-home'));
 
 let dashboardChatExtra = 0;
 let dashboardChatSourceLogs = [];
@@ -4074,8 +4169,78 @@ function renderDashboardRecentTotals(logs) {
     line(teamName, selectedLogs(firstDay, log => log.groupName === teamName), days))));
 }
 
+// Work with calendar-date keys. UTC day numbers keep DST out of the gaps.
+function witnessingStreak(creditedDates, today, onCredit) {
+  const dates = [...new Set(creditedDates)].filter(date => date && date <= today).sort();
+  let streak = 0;
+  let skipDays = 0;
+  let daysTowardSkip = 0;
+  let skipsEarned = 0;
+  let lastCredit;
+
+  function passMissedDays(nextDate) {
+    if (!lastCredit) return;
+    const missed = (Date.parse(nextDate) - Date.parse(lastCredit)) / 86400000 - 1;
+    if (missed <= 0) return;
+    if (missed > skipDays) {
+      streak = 0;
+      daysTowardSkip = 0;
+    }
+    skipDays = Math.max(0, skipDays - missed);
+  }
+
+  for (const date of dates) {
+    passMissedDays(date);
+    lastCredit = date;
+    streak += 1;
+    if (skipDays < 10) {
+      daysTowardSkip += 1;
+      if (daysTowardSkip === 7 * Math.min(skipsEarned + 1, 3)) {
+        skipDays += 1;
+        skipsEarned += 1;
+        daysTowardSkip = 0;
+      }
+    }
+    onCredit?.(date, streak);
+  }
+  // Today's chat can still be logged, so only spend for completed days.
+  passMissedDays(today);
+  return { streak, skipDays };
+}
+
+function witnessingDatesFor(logs, user) {
+  return logs.filter(log => chatCreditsMember(log, user)).map(achievementDateKey);
+}
+
+let homeStreakHistory = null;
+let homeStreakRequest = 0;
+let homeStreakMidnight;
+
+function renderHomeStreak() {
+  clearTimeout(homeStreakMidnight);
+  const banner = document.getElementById('streak-banner');
+  const balance = document.getElementById('skip-day-balance');
+  const hasHistory = currentUser && homeStreakHistory?.user === currentUser;
+  balance.hidden = !hasHistory;
+  if (!hasHistory) {
+    banner.hidden = true;
+    return;
+  }
+  const now = new Date();
+  const today = formatDateForTimezone(now, getBrowserTimezone());
+  const { streak, skipDays } = witnessingStreak(homeStreakHistory.dates, today);
+  banner.hidden = streak === 0;
+  document.getElementById('streak-value').textContent = `${streak} ${streak === 1 ? 'day' : 'days'}`;
+  document.getElementById('skip-day-count').textContent = String(skipDays);
+  document.getElementById('skip-day-label').textContent = skipDays === 1 ? ' skip day available' : ' skip days available';
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  homeStreakMidnight = setTimeout(renderHomeStreak, midnight - now);
+}
+
 async function renderLogs(useCachedLogs = false) {
   if (!ensureUserSession()) return;
+  const user = currentUser;
+  const streakRequest = useCachedLogs ? null : ++homeStreakRequest;
 
   const teamLogDisclosure = document.getElementById('team-log-disclosure');
 
@@ -4087,6 +4252,11 @@ async function renderLogs(useCachedLogs = false) {
   const logs = useCachedLogs
     ? getStoredArray('evangelism_logs')
     : await loadChatLogsFromSupabase();
+  if (currentUser !== user) return;
+  if (streakRequest === homeStreakRequest) {
+    homeStreakHistory = { user, dates: witnessingDatesFor(logs, user) };
+    renderHomeStreak();
+  }
   if (renderVersion === logRenderVersion) {
     autofillChatLocation();
     renderChatCalendar(logs);
@@ -4259,8 +4429,6 @@ document.addEventListener('keydown', event => {
   });
 });
 
-const chatEditor = document.getElementById('edit-modal');
-const editChatForm = document.getElementById('edit-tracker-form');
 const editChatStatus = document.getElementById('edit-chat-status');
 const deleteEditedChat = document.getElementById('delete-edited-chat');
 const deleteChatDialog = document.getElementById('delete-chat-dialog');
@@ -4274,10 +4442,11 @@ function legacyChatActions(log, user, localOnly) {
   const isAuthor = String(log.authorId) === String(user.authUserId);
   const sameGroup = log.groupId && user.groupId ? log.groupId === user.groupId : log.groupName === user.groupName;
   const leadsGroup = sameGroup && ['owner', 'director', 'admin'].includes(user.role);
+  const isSuperAdmin = user.role === 'super_admin';
   const isLocalWitness = localOnly && log.evangelists?.some(id => String(id) === String(user.authUserId));
   return {
-    can_edit: isAuthor || leadsGroup || isLocalWitness,
-    can_delete: isAuthor || leadsGroup || ['super_admin', 'super_owner'].includes(user.role),
+    can_edit: isAuthor || leadsGroup || isLocalWitness || isSuperAdmin,
+    can_delete: isAuthor || leadsGroup || isSuperAdmin || user.role === 'super_owner',
     legacy: true
   };
 }
@@ -4496,69 +4665,134 @@ function updateLogFilterOptions(logs) {
   control.addEventListener(id === 'log-search' ? 'input' : 'change', updateLogView);
 });
 
+const editChatPhotoInput = document.getElementById('edit-chat-photo');
+const editChatPhotoDelete = document.getElementById('edit-chat-photo-delete');
+const editChatPhotoPreview = document.getElementById('edit-photo-preview');
+const editChatPhotoButton = document.getElementById('view-edit-chat-photo');
+const editChatPhotoViewer = document.getElementById('chat-photo-viewer');
+const largeChatPhoto = document.getElementById('large-chat-photo');
+let editChatPhotoUrl;
+
+function renderEditChatPhoto(savedPhoto, file) {
+  if (editChatPhotoUrl) URL.revokeObjectURL(editChatPhotoUrl);
+  editChatPhotoUrl = file ? URL.createObjectURL(file) : '';
+  const source = editChatPhotoUrl || savedPhoto;
+  if (source) editChatPhotoPreview.src = source;
+  else editChatPhotoPreview.removeAttribute('src');
+  editChatPhotoButton.hidden = !source;
+  const pick = document.getElementById('edit-choose-chat-photo');
+  pick.setAttribute('aria-label', source ? 'Replace chat photo' : 'Add chat photo');
+  pick.title = source ? 'Replace photo' : 'Add photo';
+}
+
+editChatPhotoInput.addEventListener('change', () => {
+  if (!editingChat || !editChatPhotoInput.files.length) return;
+  editChatPhotoDelete.value = 'false';
+  renderEditChatPhoto(editingChat.log.photo, editChatPhotoInput.files[0]);
+});
+editChatPhotoButton.addEventListener('click', () => {
+  largeChatPhoto.src = editChatPhotoPreview.src;
+  editChatPhotoViewer.showModal();
+});
+document.getElementById('remove-edit-chat-photo').addEventListener('click', () => {
+  editChatPhotoInput.value = '';
+  editChatPhotoDelete.value = 'true';
+  editChatPhotoViewer.close();
+  renderEditChatPhoto();
+  document.getElementById('edit-choose-chat-photo').focus({ preventScroll: true });
+});
+editChatPhotoViewer.addEventListener('close', () => {
+  if (!editChatPhotoViewer.open) largeChatPhoto.removeAttribute('src');
+});
+
 function openChatEditor(log, rights, sourceDialog) {
   if (!rights.can_edit || !currentUser || chatEditor.open) return;
   editingChat = { log, rights, userId: currentUser.authUserId };
   if (sourceDialog?.open) sourceDialog.close();
   editChatStatus.textContent = '';
+  editChatForm.querySelectorAll('[aria-invalid]').forEach(clearEditChatFieldError);
   deleteEditedChat.hidden = !rights.can_delete;
-  document.getElementById('edit-chat-witnesses').hidden = Boolean(rights.witnesses_locked);
+  const witnesses = document.getElementById('edit-toggle-evangelists');
+  witnesses.hidden = Boolean(rights.witnesses_locked);
+  witnesses.setAttribute('aria-expanded', 'false');
+  document.getElementById('edit-chat-entry-participants').hidden = true;
+  showChurchSuggestions(false, 'edit-');
+  closeChatLocationSuggestions(document.getElementById('edit-chat-location'));
   document.getElementById('edit-chat-title').textContent = log.name ? 'Edit ' + log.name : 'Edit conversation';
-  const previewWrap = document.getElementById('edit-photo-preview-wrap');
-  const previewImage = document.getElementById('edit-photo-preview');
-  const photoInput = document.getElementById('edit-chat-photo');
-  const clearButton = document.getElementById('clear-edit-chat-photo');
-  const deleteFlag = document.getElementById('edit-chat-photo-delete');
-
   document.getElementById('edit-person-name').value = log.name;
   document.getElementById('edit-chat-date').value = log.date;
   document.getElementById('edit-chat-time').value = log.chatTime || '';
   document.getElementById('edit-chat-duration').value = log.chatDuration || '';
   document.getElementById('edit-chat-location').value = log.location || '';
   document.getElementById('edit-chat-church').value = log.church || '';
-  document.getElementById('edit-chat-progress').value = String(log.progress || 0);
-  document.getElementById('edit-heard-gospel-count').value = Number(log.heardGospelCount || 1);
-  document.getElementById('edit-professed-count').value = Number(log.professedCount || 1);
+  const progress = document.getElementById('edit-chat-progress');
+  progress.value = String(log.progress || 0);
+  if (!progress.value) progress.value = '0';
+  for (const [id, value, limit] of [
+    ['edit-heard-gospel-count', log.heardGospelCount, 200], ['edit-professed-count', log.professedCount, 100]
+  ]) {
+    const input = document.getElementById(id);
+    input.value = Number(value || 1);
+    input.max = Math.max(Number(input.value), limit);
+  }
   document.getElementById('edit-chat-notes').value = log.notes || '';
   const teamIdentifiers = new Set(getStoredArray('evangelism_team').flatMap(member => [
     String(member.name || '').toLowerCase(),
     String(member.authUserId || '').toLowerCase()
   ]));
-  const additionalEvangelists = (log.evangelists || [])
-    .filter(participant => !teamIdentifiers.has(String(participant).toLowerCase()))
-    .map(getEvangelistName)
-    .join(', ');
+  const additionalParticipants = (log.evangelists || [])
+    .filter(participant => !teamIdentifiers.has(String(participant).toLowerCase()));
+  const additionalEvangelists = additionalParticipants.map(getEvangelistName).join(', ');
   document.getElementById('edit-additional-evangelists').value = additionalEvangelists;
+  editingChat.additionalEvangelists = additionalEvangelists;
+  editingChat.additionalParticipants = additionalParticipants;
   toggleAdditionalEvangelists(true, Boolean(additionalEvangelists));
-  if (photoInput) photoInput.value = '';
-  if (deleteFlag) deleteFlag.value = 'false';
-
-  if (previewWrap && previewImage) {
-    if (log.photo) {
-      previewImage.src = log.photo;
-      previewWrap.style.display = 'block';
-      if (clearButton) clearButton.style.display = 'inline-flex';
-    } else {
-      previewImage.src = '';
-      previewWrap.style.display = 'none';
-      if (clearButton) clearButton.style.display = 'none';
-    }
-  }
-
-  if (deleteFlag) deleteFlag.value = 'false';
-
+  editChatPhotoInput.value = '';
+  editChatPhotoDelete.value = 'false';
+  renderEditChatPhoto(log.photo);
+  renderChatDateTime('edit-');
+  renderChatDuration('edit-');
+  updateChatProgressTrigger('edit-');
   renderEvangelistCheckboxes(document.getElementById('edit-evangelists-checkbox-group'), log.evangelists || []);
+  editingChat.selectedWitnesses = getEditedChatWitnesses();
   syncLogCounters(true);
   chatEditor.showModal();
 }
 
 document.getElementById('close-modal-btn').addEventListener('click', () => chatEditor.close());
 chatEditor.addEventListener('close', () => {
-  if (!chatEditor.open) editingChat = null;
+  if (chatEditor.open) return;
+  editingChat = null;
+  renderEditChatPhoto();
 });
 deleteEditedChat.addEventListener('click', () => {
   if (editingChat) openChatDeletion(editingChat.log, editingChat.rights, chatEditor);
 });
+
+function clearEditChatFieldError(field) {
+  document.getElementById(field.id + '-error')?.remove();
+  field.removeAttribute('aria-invalid');
+  field.removeAttribute('aria-describedby');
+}
+
+function getEditedChatWitnesses() {
+  return Array.from(editChatForm.querySelectorAll('#edit-evangelists-checkbox-group input:checked'), field => field.value);
+}
+
+function addEditChatFieldError(field, message) {
+  const error = document.createElement('li');
+  error.id = field.id + '-error';
+  error.textContent = message;
+  field.setAttribute('aria-invalid', 'true');
+  field.setAttribute('aria-describedby', error.id);
+  editChatErrors.append(error);
+}
+
+for (const type of ['input', 'change']) {
+  editChatForm.addEventListener(type, ({ target }) => {
+    if (target.hasAttribute('aria-invalid')) clearEditChatFieldError(target);
+  });
+}
 
 editChatForm.addEventListener('submit', async event => {
   event.preventDefault();
@@ -4567,43 +4801,85 @@ editChatForm.addEventListener('submit', async event => {
     || chatEditor.dataset.busy || deleteChatDialog.open) return;
 
   const { log, rights } = selection;
-  const photoInput = document.getElementById('edit-chat-photo');
+  editChatStatus.textContent = '';
+  editChatForm.querySelectorAll('[aria-invalid]').forEach(clearEditChatFieldError);
   const progress = Number(document.getElementById('edit-chat-progress').value);
   const heard = progress >= 4 && progress <= 7 ? Number(document.getElementById('edit-heard-gospel-count').value || 1) : 0;
   const professed = progress === 7 ? Number(document.getElementById('edit-professed-count').value || 1) : 0;
-  if (professed > heard) {
-    editChatStatus.textContent = 'The number who professed cannot exceed the number who heard.';
-    return;
-  }
 
   const submit = editChatForm.querySelector('button[type="submit"]');
   const cancel = document.getElementById('close-modal-btn');
   chatEditor.dataset.busy = 'true';
   submit.disabled = cancel.disabled = deleteEditedChat.disabled = true;
-  editChatStatus.textContent = 'Saving chat…';
   try {
+    const { containsBlockedText } = await import('./text-validation.mjs');
+    if (currentUser?.authUserId !== selection.userId || editingChat !== selection) return;
+    const textFields = [
+      ['person_name', 'edit-person-name', 'Name(s)', log.name, /[^\p{L}\p{M}\p{N} .·'-]/gu],
+      ['location', 'edit-chat-location', 'Location', log.location, /[^\p{L}\p{M}\p{N} .·-]/gu],
+      ['church', 'edit-chat-church', 'Church', log.church, /[^\p{L}\p{M}\p{N} .·]/gu],
+      ['notes', 'edit-chat-notes', 'Notes', log.notes, /[^\p{L}\p{M}\p{N} .·\n-]/gu]
+    ];
+    const text = {};
+    for (const [key, id, label, saved, unsupported] of textFields) {
+      const field = document.getElementById(id);
+      const raw = field.value;
+      const changed = raw !== (saved || '');
+      const clean = changed ? raw.replace(/[’]/g, "'").replace(unsupported, '')
+        .replace(/(?<!\p{L})['-]|['-](?!\p{L})/gu, '').trim() : raw;
+      text[key] = clean;
+      if (key === 'person_name' && !clean.trim()) addEditChatFieldError(field, 'Enter the name or details.');
+      else if (changed && (containsBlockedText(raw) || containsBlockedText(clean))) {
+        addEditChatFieldError(field, `${label} contains a blocked word or phrase. Remove it to save.`);
+      }
+    }
+    const date = document.getElementById('edit-chat-date').value;
+    if (!date) addEditChatFieldError(document.getElementById('edit-chat-date-time-trigger'), 'Choose a date for the chat.');
+    for (const [id, value] of [['edit-heard-gospel-count', heard], ['edit-professed-count', professed]]) {
+      const input = document.getElementById(id);
+      if (!input.closest('.form-group').style.display && (!Number.isInteger(value) || value < 1 || value > Number(input.max))) {
+        addEditChatFieldError(input, `Enter a whole number from 1 to ${input.max}.`);
+      }
+    }
+    const professionsField = document.getElementById('edit-professed-count');
+    if (professed > heard && !professionsField.hasAttribute('aria-invalid')) {
+      addEditChatFieldError(professionsField, 'Enter a count no higher than the number who heard.');
+    }
+    const additionalField = document.getElementById('edit-additional-evangelists');
+    if (!rights.witnesses_locked && additionalField.value !== selection.additionalEvangelists
+      && containsBlockedText(additionalField.value)) {
+      addEditChatFieldError(additionalField, 'Remove the blocked word or phrase from the added witnesses.');
+    }
+    const invalidField = editChatForm.querySelector('[aria-invalid]');
+    if (invalidField) {
+      invalidField.focus();
+      return;
+    }
+    editChatStatus.textContent = 'Saving chat…';
     const changes = {
-      person_name: document.getElementById('edit-person-name').value,
-      log_date: document.getElementById('edit-chat-date').value,
+      ...text, log_date: date,
       chat_time: document.getElementById('edit-chat-time').value || null,
       chat_duration: document.getElementById('edit-chat-duration').value || null,
-      location: document.getElementById('edit-chat-location').value,
-      church: document.getElementById('edit-chat-church').value.trim(),
-      notes: document.getElementById('edit-chat-notes').value,
       progress,
       heard_gospel_count: heard,
       professed_count: professed,
       photo_url: log.photo || null
     };
     if (!rights.witnesses_locked) {
-      const selected = Array.from(editChatForm.querySelectorAll('#edit-evangelists-checkbox-group input:checked'), field => field.value);
-      const additional = getTypedEvangelistNames(document.getElementById('edit-additional-evangelists').value);
-      changes.evangelists = resolveEvangelistIds([...selected, ...additional]);
+      const selected = getEditedChatWitnesses();
+      const selectionChanged = selected.length !== selection.selectedWitnesses.length
+        || selected.some((id, index) => id !== selection.selectedWitnesses[index]);
+      const additionalChanged = additionalField.value !== selection.additionalEvangelists;
+      if (selectionChanged || additionalChanged) {
+        const additional = additionalChanged
+          ? getTypedEvangelistNames(additionalField.value) : selection.additionalParticipants;
+        changes.evangelists = resolveEvangelistIds([...selected, ...additional]);
+      }
     }
-    if (document.getElementById('edit-chat-photo-delete').value === 'true') {
+    if (editChatPhotoDelete.value === 'true') {
       changes.photo_url = null;
-    } else if (photoInput.files[0]) {
-      changes.photo_url = await uploadPhotoToStorage(photoInput.files[0], 'chat_photos');
+    } else if (editChatPhotoInput.files[0]) {
+      changes.photo_url = await uploadPhotoToStorage(editChatPhotoInput.files[0], 'chat_photos');
     }
 
     if (currentUser?.authUserId !== selection.userId) return;
@@ -4710,6 +4986,7 @@ const chatDateHour = document.getElementById('chat-date-hour');
 const chatDateMinute = document.getElementById('chat-date-minute');
 const chatDatePeriod = document.getElementById('chat-date-period');
 const chatOriginalTime = document.getElementById('chat-date-original-time');
+const clearEditChatTime = document.getElementById('clear-edit-chat-time');
 let chatSchedule;
 
 for (let hour = 1; hour <= 12; hour += 1) chatDateHour.add(new Option(hour, hour));
@@ -4795,29 +5072,48 @@ function setChatSchedulePeriod(period) {
 }
 
 function updateChatScheduleTime() {
+  chatSchedule.timeEdited = true;
+  chatSchedule.cleared = false;
+  clearEditChatTime.disabled = false;
   if (!chatDateMinute.value) chatDateMinute.value = String(Math.floor(Number(chatSchedule.originalMinute) / 15) * 15).padStart(2, '0');
   chatOriginalTime.hidden = true;
   updateChatHourMenu(chatDateHour.value);
   updateChatMinuteMenu(chatDateMinute.value);
 }
 
-chatDateTimeTrigger.addEventListener('click', () => {
-  const now = new Date();
-  const start = document.getElementById('chat-date').value || formatDateForTimezone(now, getBrowserTimezone());
-  const time = document.getElementById('chat-time').value
-    || [now.getHours(), Math.floor(now.getMinutes() / 15) * 15].map(value => String(value).padStart(2, '0')).join(':');
-  const [hour, minute] = time.split(':');
-  const [year, month] = start.split('-').map(Number);
-  chatSchedule = { start, month: new Date(year, month - 1, 1), originalMinute: minute };
-  chatDateHour.value = String(Number(hour) % 12 || 12);
-  chatDateMinute.value = minute;
-  chatOriginalTime.hidden = Boolean(chatDateMinute.value);
-  chatOriginalTime.textContent = chatOriginalTime.hidden ? '' : 'Original time: ' + formatChatTime(time);
-  setChatSchedulePeriod(Number(hour) < 12 ? 'AM' : 'PM');
-  updateChatHourMenu(chatDateHour.value);
-  updateChatMinuteMenu(minute);
-  renderChatScheduleMonth();
-  chatDateTimePicker.showModal();
+for (const prefix of ['', 'edit-']) {
+  document.getElementById(prefix + 'chat-date-time-trigger').addEventListener('click', () => {
+    const now = new Date();
+    const today = formatDateForTimezone(now, getBrowserTimezone());
+    const dateField = document.getElementById(prefix + 'chat-date');
+    const timeField = document.getElementById(prefix + 'chat-time');
+    const start = dateField.value || today;
+    const time = timeField.value
+      || [now.getHours(), Math.floor(now.getMinutes() / 15) * 15].map(value => String(value).padStart(2, '0')).join(':');
+    const [hour, minute] = time.split(':');
+    const [year, month] = start.split('-').map(Number);
+    chatSchedule = { prefix, dateField, timeField, start, month: new Date(year, month - 1, 1), originalMinute: minute };
+    chatDateHour.value = String(Number(hour) % 12 || 12);
+    chatDateMinute.value = prefix && !timeField.value ? '' : minute;
+    chatOriginalTime.textContent = timeField.value ? 'Original time: ' + formatChatTime(time) : 'Time not recorded';
+    chatOriginalTime.hidden = Boolean(chatDateMinute.value && (timeField.value || !prefix));
+    clearEditChatTime.hidden = !prefix;
+    clearEditChatTime.disabled = !timeField.value;
+    setChatSchedulePeriod(Number(hour) < 12 ? 'AM' : 'PM');
+    updateChatHourMenu(chatDateHour.value);
+    updateChatMinuteMenu(chatDateMinute.value || '–');
+    renderChatScheduleMonth();
+    chatDateTimePicker.showModal();
+  });
+}
+
+clearEditChatTime.addEventListener('click', () => {
+  chatSchedule.cleared = true;
+  chatDateMinute.value = '';
+  updateChatMinuteMenu('–');
+  chatOriginalTime.textContent = 'Time not recorded';
+  chatOriginalTime.hidden = false;
+  clearEditChatTime.disabled = true;
 });
 
 for (const [id, offset] of [['chat-date-previous', -1], ['chat-date-next', 1]]) {
@@ -4849,11 +5145,20 @@ chatDatePeriod.addEventListener('click', () => {
 document.getElementById('cancel-chat-date-time').addEventListener('click', () => chatDateTimePicker.close());
 chatDateTimeEditorForm.addEventListener('submit', event => {
   event.preventDefault();
-  const hour = Number(chatDateHour.value) % 12 + (chatDatePeriod.value === 'PM' ? 12 : 0);
-  document.getElementById('chat-date').value = chatSchedule.start;
-  document.getElementById('chat-time').value = String(hour).padStart(2, '0') + ':' + (chatDateMinute.value || chatSchedule.originalMinute);
-  renderChatDateTime();
-  autofillChatLocation();
+  const { prefix, dateField, timeField, start, cleared, timeEdited } = chatSchedule;
+  const dateChanged = dateField.value !== start;
+  dateField.value = start;
+  if (cleared) timeField.value = '';
+  else if (!prefix || timeEdited) {
+    const hour = Number(chatDateHour.value) % 12 + (chatDatePeriod.value === 'PM' ? 12 : 0);
+    timeField.value = String(hour).padStart(2, '0') + ':' + (chatDateMinute.value || chatSchedule.originalMinute);
+  }
+  renderChatDateTime(prefix);
+  if (!prefix) autofillChatLocation();
+  else {
+    clearEditChatFieldError(document.getElementById('edit-chat-date-time-trigger'));
+    if (dateChanged) dateField.dispatchEvent(new Event('change'));
+  }
   chatDateTimePicker.close();
 });
 
@@ -4892,16 +5197,26 @@ function resizeEventTextArea(field) {
 }
 
 function getEventAudienceCatalog() {
-  return eventAudienceCatalog?.userId === currentUser?.authUserId ? eventAudienceCatalog : null;
+  return eventAudienceCatalog && eventAudienceCatalog.userId === currentUser?.authUserId
+    && eventAudienceCatalog.groupName === getEffectiveGroupName()
+    ? eventAudienceCatalog : null;
 }
 
 function isLegacyEventLeader() {
   return ['super_admin', 'director', 'admin'].includes(currentUser?.role);
 }
 
+function eventCreationTeam(catalog) {
+  if (currentUser?.role === 'super_admin') {
+    const active = catalog.teams.find(team => team.id === catalog.activeTeamId);
+    if (active) return active;
+  }
+  return catalog.teams.find(team => team.id === catalog.primaryTeamId);
+}
+
 function refreshEventCreateButton() {
   const catalog = getEventAudienceCatalog();
-  const canCreate = catalog ? Boolean(catalog.primary_team_id || currentUser?.role === 'super_admin') : isLegacyEventLeader();
+  const canCreate = catalog ? Boolean(eventCreationTeam(catalog)) : isLegacyEventLeader();
   document.getElementById('open-event-form-layout').hidden = !canCreate;
 }
 
@@ -4914,15 +5229,14 @@ function updateEventAudienceLabel() {
   audience.setAttribute('aria-label', audience.title);
 }
 
-async function openEventEditor(event = null, fieldName = 'title') {
+function openEventEditor(event = null, fieldName = 'title') {
   if (!currentUser || eventEditor.open) return;
   const group = getEffectiveGroupName();
   const userId = currentUser.authUserId;
   if (event && (event.previewOnly || !(event.canEdit ?? isLegacyEventLeader()) || eventIsCanceled(event) || event.groupName !== group)) return;
   if (!event && document.getElementById('open-event-form-layout').hidden) return;
   const catalog = getEventAudienceCatalog();
-  const hostTeamId = event?.groupId ?? catalog?.primary_team_id ?? (catalog ? await getEffectiveGroupIdAsync() : null);
-  if (userId !== currentUser?.authUserId || group !== getEffectiveGroupName() || eventEditor.open) return;
+  const hostTeamId = event?.groupId ?? (catalog ? eventCreationTeam(catalog)?.id : null);
   const host = catalog?.teams.find(team => team.id === hostTeamId);
   if (catalog && !host) return;
   const mayBroadcast = Boolean(host?.can_broadcast);
@@ -4935,6 +5249,7 @@ async function openEventEditor(event = null, fieldName = 'title') {
     mayBroadcast, teams, teamIds: event?.teamIds ?? [hostTeamId], everyone: event?.audienceMode === 'everyone'
   };
   eventForm.reset();
+  eventForm.querySelectorAll('.recent-event-options').forEach(options => { options.hidden = true; });
   for (const field of ['title', 'location', 'address', 'description', 'instructions']) {
     eventForm.elements[field].value = event?.[field] || '';
   }
@@ -5365,37 +5680,43 @@ document.getElementById('copy-event-address').addEventListener('click', e => {
   void copyEventLocation(eventForm.elements.address.value, e.currentTarget, 'Address');
 });
 
-// Suggestions only use past events from the current group.
+// Editing can suggest details from past outings. New outings start with blank fields.
 for (const fieldName of ['title', 'location', 'address']) {
   const field = eventForm.elements[fieldName];
   const suggestions = document.getElementById('event-' + fieldName + '-options');
   const update = () => {
-    const value = field.value.trim().toLowerCase();
-    const group = eventDraft?.group;
+    if (!eventDraft?.event) return;
+    const value = normalizeChatParticipant(field.value);
+    const kind = 'event-' + fieldName;
+    const excluded = dismissedSuggestions(kind);
+    const group = eventDraft.group;
     const recent = getStoredArray(eventCacheKey()).filter(event => event.groupName === group && !eventIsCanceled(event)
       && new Date(event.datetime).getTime() < Date.now()).sort((a, b) => new Date(b.datetime) - new Date(a.datetime));
     const choices = [...new Set(recent.map(event => event[fieldName]).filter(Boolean))];
-    suggestions.replaceChildren(...choices.filter(choice => choice.toLowerCase().includes(value)
-      && choice.toLowerCase() !== value).slice(0, 5).map(choice => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.textContent = choice;
-      button.addEventListener('click', () => {
-        field.value = choice;
-        field.dispatchEvent(new Event('input', { bubbles: true }));
-        field.focus();
-        suggestions.hidden = true;
-      });
-      return button;
-    }));
+    const choose = choice => {
+      field.value = choice;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      field.focus();
+      suggestions.hidden = true;
+    };
+    const dismiss = choice => {
+      dismissSuggestion(kind, choice);
+      field.focus({ preventScroll: true });
+      update();
+    };
+    suggestions.replaceChildren(...choices.filter(choice => {
+      const key = normalizeChatParticipant(choice);
+      return key.includes(value) && key !== value && !excluded.has(key);
+    }).slice(0, 5).map(choice => suggestionRow(choice, choose, dismiss)));
     suggestions.hidden = !suggestions.childElementCount;
   };
   field.addEventListener('input', update);
   field.addEventListener('focus', () => {
     if (field.value) update();
   });
-  field.parentElement.parentElement.addEventListener('focusout', e => {
-    if (e.relatedTarget !== field && !suggestions.contains(e.relatedTarget)) suggestions.hidden = true;
+  const wrapper = field.closest('.event-name-field, .event-location-field');
+  wrapper.addEventListener('focusout', e => {
+    if (e.relatedTarget && e.relatedTarget !== field && !suggestions.contains(e.relatedTarget)) suggestions.hidden = true;
   });
   suggestions.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
@@ -7704,7 +8025,8 @@ refreshActivityButton.addEventListener('click', async () => {
   activityUpdated.textContent = 'Refreshing activity…';
   const results = await Promise.all([
     renderWitnessesToday('today', { preserveActivity: true }),
-    renderWitnessesToday('yesterday', { preserveActivity: true })
+    renderWitnessesToday('yesterday', { preserveActivity: true }),
+    renderLogs()
   ]);
   const time = new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   activityUpdated.textContent = results.includes(false) ? 'Could not refresh activity.' : `Updated at ${time}`;
@@ -7920,11 +8242,16 @@ function getAchievementGroupId(log) {
 }
 
 function chatCreditsMember(log, member) {
-  const needles = [member.authUserId, member.name, member.fullName]
-    .filter(Boolean).map(value => String(value).trim().toLowerCase());
-  const credited = [log.authorId, log.authorName, ...(log.evangelists || []), ...getEvangelistNames(log.evangelists || [])]
-    .filter(Boolean).map(value => String(value).trim().toLowerCase());
-  return needles.some(needle => credited.includes(needle));
+  const memberId = normalizeChatParticipant(member.authUserId);
+  if (!memberId || log.sample) return false;
+  const authorId = normalizeChatParticipant(log.authorId);
+  const names = [member.name, member.fullName].map(normalizeChatParticipant).filter(Boolean);
+  // Older records can still contain a witness name in place of an account ID.
+  return authorId === memberId || (!authorId && names.includes(normalizeChatParticipant(log.authorName)))
+    || (log.evangelists || []).some(participant => {
+      const value = normalizeChatParticipant(participant);
+      return value === memberId || names.includes(value);
+    });
 }
 
 function createAchievement({ id, type, groupId, teamName, actorId = '', actorName = '', title, detail, dateKey }) {
@@ -7944,15 +8271,18 @@ function createAchievement({ id, type, groupId, teamName, actorId = '', actorNam
 }
 
 function buildDashboardAchievements(logs, members) {
-  const visibleLogs = logs.filter(log => isDashboardTeamVisible(log.groupName) && achievementDateKey(log))
+  const datedLogs = logs.filter(log => achievementDateKey(log))
     .sort((first, second) => achievementDateKey(first).localeCompare(achievementDateKey(second))
       || String(first.createdAt || '').localeCompare(String(second.createdAt || '')));
+  const visibleLogs = datedLogs.filter(log => isDashboardTeamVisible(log.groupName));
+  const today = formatDateForTimezone(new Date(), getBrowserTimezone());
   const achievements = [];
   const personalMilestones = [25, 100, 500];
   const streakMilestones = [7, 14];
 
   members.filter(member => member.authUserId).forEach(member => {
-    const creditedLogs = visibleLogs.filter(log => chatCreditsMember(log, member));
+    const allCredits = datedLogs.filter(log => chatCreditsMember(log, member));
+    const creditedLogs = allCredits.filter(log => isDashboardTeamVisible(log.groupName));
     if (!creditedLogs.length) return;
     const actorName = member.name || member.fullName || 'A teammate';
     const firstLog = creditedLogs[0];
@@ -7986,19 +8316,14 @@ function buildDashboardAchievements(logs, members) {
       if (item) achievements.push(item);
     });
 
-    const uniqueDays = [...new Set(creditedLogs.map(achievementDateKey))].sort();
-    let streak = 0;
-    let priorDate = '';
-    uniqueDays.forEach(dayKey => {
-      const current = new Date(`${dayKey}T00:00:00Z`);
-      const previous = priorDate ? new Date(`${priorDate}T00:00:00Z`) : null;
-      streak = previous && (current.getTime() - previous.getTime()) === 86400000 ? streak + 1 : 1;
-      priorDate = dayKey;
+    witnessingStreak(allCredits.map(achievementDateKey), today, (dayKey, streak) => {
       if (!streakMilestones.includes(streak)) return;
+      const milestoneLog = creditedLogs.find(log => achievementDateKey(log) === dayKey);
+      if (!milestoneLog) return;
       const item = createAchievement({
         id: `personal:streak:${member.authUserId}:${streak}:${dayKey}`,
         type: 'personal',
-        groupId: getAchievementGroupId(creditedLogs.find(log => achievementDateKey(log) === dayKey)),
+        groupId: getAchievementGroupId(milestoneLog),
         teamName: '',
         actorId: member.authUserId,
         actorName,
@@ -8246,13 +8571,13 @@ function renderAchievementCard(achievement, members, reactionViews) {
   return card;
 }
 
-async function renderTeamAchievements() {
+async function renderTeamAchievements(cachedLogs) {
   const list = document.getElementById('team-achievements-list');
   if (!list) return;
   const renderVersion = ++achievementRenderVersion;
   const user = currentUser;
   try {
-    const [logs, members] = await Promise.all([loadChatLogsFromSupabase(), loadTeamDataFromSupabase()]);
+    const [logs, members] = await Promise.all([cachedLogs ?? loadChatLogsFromSupabase(), loadTeamDataFromSupabase()]);
     const achievements = buildDashboardAchievements(logs, members);
     const reactionRevision = achievementReactionRevision;
     const reactions = await loadAchievementReactions(achievements);

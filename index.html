@@ -15,7 +15,7 @@
   <meta name="apple-mobile-web-app-title" content="Evangelism Tracker">
   <link rel="apple-touch-icon" href="icons/trackerlogo.png">
   
-  <link rel="stylesheet" href="style.css?v=79">
+  <link rel="stylesheet" href="style.css?v=81">
 </head>
 <body>
   <svg hidden aria-hidden="true">
@@ -36,6 +36,10 @@
     </symbol>
     <symbol id="moon-icon" viewBox="0 0 24 24">
       <path d="M20.8 14.3A8.9 8.9 0 0 1 9.7 3.2a9 9 0 1 0 11.1 11.1Z"/>
+    </symbol>
+    <symbol id="charcoal-dark-icon" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="8.5"/>
+      <path d="M12 3.5a8.5 8.5 0 0 1 0 17Z" fill="currentColor" stroke="none"/>
     </symbol>
     <symbol id="classic-dark-icon" viewBox="0 0 24 24">
       <path d="M20.8 14.3A8.9 8.9 0 0 1 9.7 3.2a9 9 0 1 0 11.1 11.1ZM17 3v6m-3-3h6"/>
@@ -211,6 +215,14 @@
               </button>
             </div>
             <button type="button" id="home-new-chat" class="btn primary home-new-chat">+ Chat</button>
+            <section id="streak-banner" class="streak" aria-labelledby="streak-title" hidden>
+              <span class="streak-icon" aria-hidden="true">🏆</span>
+              <div>
+                <h2 id="streak-title">Current witnessing streak</h2>
+                <p id="streak-value"></p>
+              </div>
+            </section>
+            <p id="skip-day-balance" class="skip-day-balance" hidden><strong id="skip-day-count"></strong><span id="skip-day-label"></span></p>
             <p id="home-welcome-subtitle" class="home-welcome-subtitle">Welcome back</p>
           </section>
           <div id="home-dashboard-content"></div>
@@ -237,8 +249,9 @@
 
         <!-- TAB 1: CHAT LOG -->
         <div id="tab-tracker" class="tab-content active">
-          <section class="card chat-entry-card" aria-label="Conversation form">
-            <form id="tracker-form" class="chat-entry-form">
+          <section class="card chat-entry-card" aria-labelledby="chat-entry-title">
+            <h2 id="chat-entry-title" class="sr-only" tabindex="-1">Conversation form</h2>
+            <form id="tracker-form" class="chat-entry-form" autocomplete="off">
               <div class="chat-entry-outcome-row">
                 <button type="button" class="chat-entry-record-audio" id="record-chat-audio" aria-haspopup="dialog" aria-controls="voice-memo" aria-label="Record a voice memo" title="Record a voice memo">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5.25"/></svg>
@@ -285,15 +298,15 @@
                 <div class="chat-entry-name-field">
                   <label class="chat-entry-inline-field">
                     <span>Name(s)</span>
-                    <input type="text" id="person-name" placeholder="Shadrach, Meshach, and Steve" required>
+                    <input type="text" id="person-name" placeholder="Shadrach, Meshach, and Steve" autocomplete="off" autocorrect="off" spellcheck="false" required>
                   </label>
                 </div>
                 <div class="chat-entry-location-field location-autocomplete">
                   <label class="chat-entry-inline-field" for="chat-location">
                     <span>Location</span>
-                    <input type="text" id="chat-location" class="chat-location-input" data-suggestions="chat-location-suggestions" placeholder="Babel Food Court" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="chat-location-suggestions" aria-expanded="false">
+                    <input type="text" id="chat-location" class="chat-location-input" data-suggestions="chat-location-suggestions" placeholder="Babel Food Court" autocomplete="off" role="combobox" aria-autocomplete="list" aria-haspopup="grid" aria-controls="chat-location-suggestions" aria-expanded="false">
                   </label>
-                  <div id="chat-location-suggestions" class="location-suggestion-list" role="listbox" aria-label="Recent locations" hidden></div>
+                  <div id="chat-location-suggestions" class="location-suggestion-list" role="grid" aria-label="Recent locations" hidden></div>
                 </div>
               </div>
               <div class="chat-entry-date-duration">
@@ -552,7 +565,7 @@
                 <svg aria-hidden="true"><use href="#feedback-icon"/></svg>
               </button>
               <button type="button" class="icon-button action-icon" id="cycle-appearance" aria-label="Light theme. Switch to Dark.">
-                <svg aria-hidden="true"><use href="#moon-icon"/></svg>
+                <svg aria-hidden="true"><use href="#sun-icon"/></svg>
               </button>
             </div>
           </div>
@@ -991,106 +1004,26 @@
       </main>
     </section>
 
-    <!-- LOG EDIT MODAL -->
     <dialog id="edit-modal" class="chat-record-dialog" aria-labelledby="edit-chat-title">
-      <h2 id="edit-chat-title" tabindex="-1" autofocus>Edit conversation</h2>
-      <form id="edit-tracker-form">
-        <div class="form-group">
-          <label for="edit-person-name">Person's Name / Details</label>
-          <input type="text" id="edit-person-name" required>
-        </div>
-        <div class="form-group">
-          <label for="edit-chat-date">Date</label>
-          <input type="date" id="edit-chat-date" required>
-        </div>
-        <div class="form-group-row">
-          <div class="form-group flex-1">
-            <label for="edit-chat-time">Chat time</label>
-            <input type="time" id="edit-chat-time">
-          </div>
-          <div class="form-group flex-1">
-            <label for="edit-chat-duration">Chat length</label>
-            <select id="edit-chat-duration">
-              <option value="">Not recorded</option>
-              <option value="under-10m">10 min</option>
-              <option value="10-20m">20 min</option>
-              <option value="about-30m">30 min</option>
-              <option value="about-45m">45 min</option>
-              <option value="about-1h">60 min</option>
-              <option value="about-1-5h">90 min</option>
-              <option value="90m-plus">90+ min</option>
-            </select>
-          </div>
-        </div>
-        <div class="form-group">
-          <label for="edit-chat-location">Location</label>
-          <div class="location-autocomplete">
-            <input type="text" id="edit-chat-location" class="chat-location-input" data-suggestions="edit-chat-location-suggestions" placeholder="Event name or location" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="edit-chat-location-suggestions" aria-expanded="false">
-            <div id="edit-chat-location-suggestions" class="location-suggestion-list" role="listbox" hidden></div>
-          </div>
-        </div>
-        <div class="form-group">
-          <label for="edit-chat-church">Church</label>
-          <input type="text" id="edit-chat-church" placeholder="Church (optional)">
-        </div>
-        <div class="form-group" id="edit-chat-witnesses">
-          <label>Participating Evangelists</label>
-          <div id="edit-evangelists-checkbox-group" class="checkbox-group"></div>
-          <button type="button" id="show-edit-additional-evangelists" class="checkbox-chip add-person-button">Add more</button>
-          <input type="text" id="edit-additional-evangelists" placeholder="Other participants, separated by commas" style="display: none;">
-        </div>
-        <div class="form-group">
-          <label for="edit-chat-progress">Conversation Progress</label>
-          <select id="edit-chat-progress">
-            <option value="0">0 - No Progress</option>
-            <option value="1">1 - God's Existence</option>
-            <option value="2">2 - Law</option>
-            <option value="3">3 - False Ways</option>
-            <option value="4">4 - Gospel</option>
-            <option value="5">5 - Checking Questions</option>
-            <option value="6">6 - Complete (Not Professing)</option>
-            <option value="7">7 - Complete (Professed Faith)</option>
-            <option value="8">8 - Already a Believer</option>
-          </select>
-        </div>
-        <div class="form-group conditional-counter" id="edit-heard-gospel-row" style="display: none;">
-          <label for="edit-heard-gospel-count">How many heard the Gospel?</label>
-          <div class="number-input-control">
-            <button type="button" class="number-stepper" data-number-step="-1" aria-label="Decrease heard the Gospel count">&#8592;</button>
-            <input type="number" id="edit-heard-gospel-count" min="1" step="1" value="1">
-            <button type="button" class="number-stepper" data-number-step="1" aria-label="Increase heard the Gospel count">&#8594;</button>
-          </div>
-        </div>
-        <div class="form-group conditional-counter" id="edit-professed-row" style="display: none;">
-          <label for="edit-professed-count">How many professed?</label>
-          <div class="number-input-control">
-            <button type="button" class="number-stepper" data-number-step="-1" aria-label="Decrease professed count">&#8592;</button>
-            <input type="number" id="edit-professed-count" min="1" step="1" value="1">
-            <button type="button" class="number-stepper" data-number-step="1" aria-label="Increase professed count">&#8594;</button>
-          </div>
-        </div>
-        <div class="form-group">
-          <label for="edit-chat-photo">Replace Photo (Optional)</label>
-          <div class="photo-upload-row">
-            <input type="file" id="edit-chat-photo" accept="image/*">
-            <button type="button" id="clear-edit-chat-photo" class="btn-text small danger" style="display: none;">Delete Photo</button>
-          </div>
-          <input type="hidden" id="edit-chat-photo-delete" value="false">
-          <div id="edit-photo-preview-wrap" class="photo-preview-wrap" style="display: none;">
-            <img id="edit-photo-preview" class="photo-preview" alt="Current conversation photo" />
-          </div>
-        </div>
-        <div class="form-group">
-          <label for="edit-chat-notes">Notes</label>
-          <textarea id="edit-chat-notes" rows="3"></textarea>
-        </div>
+      <h2 id="edit-chat-title" class="sr-only" tabindex="-1" autofocus>Edit conversation</h2>
+      <div id="edit-chat-controls" hidden>
+        <button type="button" class="btn outline chat-entry-save-another" id="close-modal-btn">Cancel</button>
+        <button type="button" class="icon-button action-icon" id="delete-edited-chat" aria-label="Delete chat" title="Delete chat" aria-haspopup="dialog" aria-controls="delete-chat-dialog" hidden>
+          <svg aria-hidden="true"><use href="#trash-icon"/></svg>
+        </button>
+        <button type="button" id="view-edit-chat-photo" class="chat-entry-photo-preview" aria-haspopup="dialog" aria-controls="chat-photo-viewer" aria-label="View chat photo" hidden>
+          <img id="edit-photo-preview" alt="">
+        </button>
         <p id="edit-chat-status" role="status"></p>
-        <div class="chat-record-actions">
-          <button type="button" class="btn outline danger" id="delete-edited-chat" hidden>Delete chat</button>
-          <button type="button" class="btn outline" id="close-modal-btn">Cancel</button>
-          <button type="submit" class="btn primary">Update Log</button>
-        </div>
-      </form>
+      </div>
+    </dialog>
+    <dialog id="chat-photo-viewer" class="chat-record-dialog" aria-label="Chat photo">
+      <div class="chat-photo-viewer-frame" tabindex="-1" autofocus>
+        <img id="large-chat-photo" alt="Chat photo">
+        <button type="button" class="icon-button action-icon" id="remove-edit-chat-photo" aria-label="Remove photo" title="Remove photo">
+          <svg aria-hidden="true"><use href="#trash-icon"/></svg>
+        </button>
+      </div>
     </dialog>
 
     <dialog id="delete-chat-dialog" class="chat-record-dialog" aria-labelledby="delete-chat-title" aria-describedby="delete-chat-description">
@@ -1147,10 +1080,10 @@
     </dialog>
     <dialog id="event-picker" aria-labelledby="event-form-title">
       <h2 id="event-form-title" tabindex="-1">Create an event</h2>
-      <form id="event-form" novalidate>
+      <form id="event-form" autocomplete="off" novalidate>
         <div class="fields">
           <div class="event-name-field">
-            <label>Event name <input id="event-title-input" name="title" autofocus required maxlength="120" enterkeyhint="next"></label>
+            <label>Event name <input id="event-title-input" name="title" autofocus required maxlength="120" autocomplete="off" enterkeyhint="next"></label>
             <div class="chat-field-options recent-event-options" id="event-title-options" role="group" aria-label="Recent event names" hidden></div>
           </div>
           <div class="date-time-field event-schedule-field">
@@ -1168,7 +1101,7 @@
           <div class="event-location-field event-location-with-audience">
             <button type="button" class="inline-edit-action" id="copy-event-location" aria-label="Location. Copy location" title="Copy location">Location</button>
             <label class="sr-only" for="event-location-input">Location</label>
-            <input id="event-location-input" name="location" maxlength="180" enterkeyhint="next">
+            <input id="event-location-input" name="location" maxlength="180" autocomplete="off" enterkeyhint="next">
             <button type="button" class="btn outline action-icon" id="event-audience-trigger" aria-label="Invited teams" title="Invited teams" aria-haspopup="dialog" aria-controls="event-audience">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="3"/><path d="M3 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m2-6a4 4 0 0 1 4 4v2M16 4a3 3 0 0 1 0 6"/></svg>
             </button>
@@ -1182,8 +1115,8 @@
             </div>
             <div class="chat-field-options recent-event-options" id="event-address-options" role="group" aria-label="Recent event addresses" hidden></div>
           </div>
-          <textarea name="description" rows="1" aria-label="Description" maxlength="1200" placeholder="Description" class="auto-grow"></textarea>
-          <textarea name="instructions" rows="1" aria-label="Instructions" maxlength="1200" placeholder="Instructions" class="auto-grow"></textarea>
+          <textarea name="description" rows="1" aria-label="Description" maxlength="1200" autocomplete="off" placeholder="Description" class="auto-grow"></textarea>
+          <textarea name="instructions" rows="1" aria-label="Instructions" maxlength="1200" autocomplete="off" placeholder="Instructions" class="auto-grow"></textarea>
         </div>
         <div aria-live="polite"><ul class="field-errors"></ul></div>
         <p id="event-form-status" role="status"></p>
@@ -1527,6 +1460,7 @@
               <button class="btn outline" type="button" id="chat-date-period" aria-label="AM. Switch to PM">AM</button>
             </div>
             <p id="chat-date-original-time" hidden></p>
+            <button class="btn-text small" type="button" id="clear-edit-chat-time" hidden>Clear time</button>
           </fieldset>
         </div>
         <div class="form-actions">
@@ -1562,7 +1496,7 @@
   <script src="supabase.js"></script>
   <script src="release-history.js"></script>
   <script src="release-notes.js"></script>
-  <script src="app.js?v=81"></script>
+  <script src="app.js?v=83"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

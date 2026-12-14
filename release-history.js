@@ -10,6 +10,14 @@ const updateVersions = {
 
 // Record shipped changes newest first. A new release on the same day can supply its own version.
 const updateEntries = [
+  ["2026-12-14", "Use a trash icon for Delete Chat in the chat editor."],
+  ["2026-12-14", "Tighten the RSVP rows and align the calendar button on event cards."],
+  ["2026-12-14", "Start chats and outings with fresh text fields, dismiss unwanted suggestions, and reuse a recent chat location."],
+  ["2026-12-14", "See your current witnessing streak and available skip days on Home."],
+  ["2026-12-14", "Let Super Admins edit chats and manage event invitations across teams."],
+  ["2026-12-14", "Align the bottom navigation buttons with the page content."],
+  ["2026-12-14", "Try Charcoal Dark and see which theme is active from the Account icon."],
+  ["2026-12-14", "Edit a chat with the same layout, quarter-hour time picker, and length control used to log it."],
   ["2026-12-14", "Use regular-weight text for the display name and join date on Account."],
   ["2026-12-14", "Find Owner Operations at the bottom of System Admin."],
   ["2026-12-14", "Create an outing for your primary team or choose which teams to invite."],
