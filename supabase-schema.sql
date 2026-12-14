@@ -23,6 +23,9 @@ CREATE TABLE IF NOT EXISTS users (
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+ALTER TABLE public.users
+  ADD COLUMN IF NOT EXISTS profile JSONB NOT NULL DEFAULT '{}'::JSONB;
+
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS auth_user_id TEXT;
 
 DO $$
@@ -124,6 +127,14 @@ CREATE TABLE IF NOT EXISTS chat_reactions (
   PRIMARY KEY (chat_id, user_id, emoji)
 );
 
+CREATE TABLE IF NOT EXISTS achievement_reactions (
+  achievement_id TEXT NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(auth_user_id) ON DELETE CASCADE,
+  emoji TEXT NOT NULL CHECK (emoji IN ('👍', '❤️', '🙌', '🔥', '🙏')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (achievement_id, user_id, emoji)
+);
+
 CREATE TABLE IF NOT EXISTS team_photos (
   id TEXT PRIMARY KEY,
   group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
@@ -142,12 +153,23 @@ CREATE TABLE IF NOT EXISTS events (
   title TEXT NOT NULL,
   event_datetime TIMESTAMPTZ NOT NULL,
   event_timezone TEXT NOT NULL DEFAULT 'UTC',
+  end_date DATE,
   status TEXT NOT NULL DEFAULT 'Confirmed',
   location TEXT NOT NULL,
+  address TEXT DEFAULT '',
   description TEXT DEFAULT '',
+  instructions TEXT DEFAULT '',
+  organizer_name TEXT,
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- Add the expanded event details to existing installations without replacing
+-- event data. The UI keeps a compatibility fallback until this is applied.
+ALTER TABLE events ADD COLUMN IF NOT EXISTS address TEXT DEFAULT '';
+ALTER TABLE events ADD COLUMN IF NOT EXISTS instructions TEXT DEFAULT '';
+ALTER TABLE events ADD COLUMN IF NOT EXISTS end_date DATE;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS organizer_name TEXT;
 
 CREATE TABLE IF NOT EXISTS event_rsvps (
   id TEXT PRIMARY KEY,
@@ -294,6 +316,7 @@ ALTER TABLE admin_group_categories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE chat_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE chat_reactions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE achievement_reactions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE event_rsvps ENABLE ROW LEVEL SECURITY;
 ALTER TABLE resources ENABLE ROW LEVEL SECURITY;
@@ -428,6 +451,24 @@ CREATE POLICY chat_reactions_delete_own_for_visible_chats ON chat_reactions
 
 REVOKE ALL ON public.chat_reactions FROM PUBLIC, anon;
 GRANT SELECT, INSERT, DELETE ON public.chat_reactions TO authenticated;
+
+DROP POLICY IF EXISTS achievement_reactions_select_signed_in ON achievement_reactions;
+CREATE POLICY achievement_reactions_select_signed_in ON achievement_reactions
+  FOR SELECT TO authenticated
+  USING (auth.uid() IS NOT NULL);
+
+DROP POLICY IF EXISTS achievement_reactions_insert_own ON achievement_reactions;
+CREATE POLICY achievement_reactions_insert_own ON achievement_reactions
+  FOR INSERT TO authenticated
+  WITH CHECK (user_id = public.current_profile_id());
+
+DROP POLICY IF EXISTS achievement_reactions_delete_own ON achievement_reactions;
+CREATE POLICY achievement_reactions_delete_own ON achievement_reactions
+  FOR DELETE TO authenticated
+  USING (user_id = public.current_profile_id());
+
+REVOKE ALL ON public.achievement_reactions FROM PUBLIC, anon;
+GRANT SELECT, INSERT, DELETE ON public.achievement_reactions TO authenticated;
 
 DROP POLICY IF EXISTS team_photos_select_for_group ON team_photos;
 CREATE POLICY team_photos_select_for_group ON team_photos
@@ -836,6 +877,32 @@ DROP POLICY IF EXISTS chat_logs_delete_for_owner_or_leader ON chat_logs;
 CREATE POLICY chat_logs_delete_for_owner_or_leader ON chat_logs
   FOR DELETE TO authenticated
   USING (author_id = public.current_profile_id() OR public.is_group_leader(group_id));
+
+-- Attribute new events to the signed-in organizer and keep that name when a
+-- different leader edits the event. Older events may have no recorded name.
+CREATE OR REPLACE FUNCTION public.preserve_event_organizer()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+BEGIN
+  IF auth.uid() IS NOT NULL THEN
+    IF TG_OP = 'UPDATE' THEN
+      NEW.organizer_name := OLD.organizer_name;
+    ELSE
+      SELECT full_name INTO NEW.organizer_name
+      FROM public.users
+      WHERE auth_user_id = public.current_profile_id();
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS events_preserve_organizer ON public.events;
+CREATE TRIGGER events_preserve_organizer
+BEFORE INSERT OR UPDATE ON public.events
+FOR EACH ROW EXECUTE FUNCTION public.preserve_event_organizer();
 
 DROP POLICY IF EXISTS events_select_for_group ON events;
 CREATE POLICY events_select_for_group ON events

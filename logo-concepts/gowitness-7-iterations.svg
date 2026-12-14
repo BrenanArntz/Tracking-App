@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 1030" role="img" aria-labelledby="title desc">
+<title id="title">GoWitness typeface comparison</title>
+<desc id="desc">Seven typeface options recreating the provided GoWitness logo. The white background, dark green lettering, bright green cross in place of the t, centered layout, and wordmark proportions are consistent across all options.</desc>
+<rect width="1800" height="1030" fill="#ffffff"/>
+<text x="900" y="58" text-anchor="middle" font-family="Arial, sans-serif" font-size="30" font-weight="600" fill="#12382f">GoWitness · typeface comparison</text>
+<text x="900" y="92" text-anchor="middle" font-family="Arial, sans-serif" font-size="16" fill="#68766f">Same layout and colors as your reference · only the typeface changes</text>
+<g>
+      <rect x="30" y="160" width="405" height="350" rx="5" fill="#ffffff" stroke="#e6ebe8" stroke-width="2"/>
+      <text x="50" y="195" font-family="Arial, sans-serif" font-size="15" font-weight="600" letter-spacing="1" fill="#718078">01  AVENIR NEXT</text>
+      <g font-family="Avenir Next, Arial, sans-serif" font-weight="700" font-size="58px" fill="#12382f">
+        <text x="46.5" y="350" textLength="155" lengthAdjust="spacingAndGlyphs" letter-spacing="-2">GoWi</text>
+        <path d="M 238.5 270.0 V 353.0 M 222.5 307.0 H 254.5" fill="none" stroke="#249b68" stroke-width="10" stroke-linecap="square"/>
+        <text x="258.5" y="350" textLength="142" lengthAdjust="spacingAndGlyphs" letter-spacing="-2">ness</text>
+      </g>
+    </g><g>
+      <rect x="465" y="160" width="405" height="350" rx="5" fill="#ffffff" stroke="#e6ebe8" stroke-width="2"/>
+      <text x="485" y="195" font-family="Arial, sans-serif" font-size="15" font-weight="600" letter-spacing="1" fill="#718078">02  ARIAL</text>
+      <g font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="58px" fill="#12382f">
+        <text x="481.5" y="350" textLength="155" lengthAdjust="spacingAndGlyphs" letter-spacing="-2">GoWi</text>
+        <path d="M 673.5 270.0 V 353.0 M 657.5 307.0 H 689.5" fill="none" stroke="#249b68" stroke-width="10" stroke-linecap="square"/>
+        <text x="693.5" y="350" textLength="142" lengthAdjust="spacingAndGlyphs" letter-spacing="-2">ness</text>
+      </g>
+    </g><g>
+      <rect x="900" y="160" width="405" height="350" rx="5" fill="#ffffff" stroke="#e6ebe8" stroke-width="2"/>
+      <text x="920" y="195" font-family="Arial, sans-serif" font-size="15" font-weight="600" letter-spacing="1" fill="#718078">03  GILL SANS</text>
+      <g font-family="Gill Sans, Gill Sans MT, Arial, sans-serif" font-weight="600" font-size="58px" fill="#12382f">
+        <text x="916.5" y="350" textLength="155" lengthAdjust="spacingAndGlyphs" letter-spacing="-2">GoWi</text>
+        <path d="M 1108.5 270.0 V 353.0 M 1092.5 307.0 H 1124.5" fill="none" stroke="#249b68" stroke-width="10" stroke-linecap="square"/>
+        <text x="1128.5" y="350" textLength="142" lengthAdjust="spacingAndGlyphs" letter-spacing="-2">ness</text>
+      </g>
+    </g><g>
+      <rect x="1335" y="160" width="405" height="350" rx="5" fill="#ffffff" stroke="#e6ebe8" stroke-width="2"/>
+      <text x="1355" y="195" font-family="Arial, sans-serif" font-size="15" font-weight="600" letter-spacing="1" fill="#718078">04  TREBUCHET MS</text>
+      <g font-family="Trebuchet MS, Arial, sans-serif" font-weight="700" font-size="58px" fill="#12382f">
+        <text x="1351.5" y="350" textLength="155" lengthAdjust="spacingAndGlyphs" letter-spacing="-2">GoWi</text>
+        <path d="M 1543.5 270.0 V 353.0 M 1527.5 307.0 H 1559.5" fill="none" stroke="#249b68" stroke-width="10" stroke-linecap="square"/>
+        <text x="1563.5" y="350" textLength="142" lengthAdjust="spacingAndGlyphs" letter-spacing="-2">ness</text>
+      </g>
+    </g><g>
+      <rect x="247" y="565" width="405" height="350" rx="5" fill="#ffffff" stroke="#e6ebe8" stroke-width="2"/>
+      <text x="267" y="600" font-family="Arial, sans-serif" font-size="15" font-weight="600" letter-spacing="1" fill="#718078">05  VERDANA</text>
+      <g font-family="Verdana, Geneva, sans-serif" font-weight="700" font-size="58px" fill="#12382f">
+        <text x="263.5" y="755" textLength="155" lengthAdjust="spacingAndGlyphs" letter-spacing="-2">GoWi</text>
+        <path d="M 455.5 675.0 V 758.0 M 439.5 712.0 H 471.5" fill="none" stroke="#249b68" stroke-width="10" stroke-linecap="square"/>
+        <text x="475.5" y="755" textLength="142" lengthAdjust="spacingAndGlyphs" letter-spacing="-2">ness</text>
+      </g>
+    </g><g>
+      <rect x="682" y="565" width="405" height="350" rx="5" fill="#ffffff" stroke="#e6ebe8" stroke-width="2"/>
+      <text x="702" y="600" font-family="Arial, sans-serif" font-size="15" font-weight="600" letter-spacing="1" fill="#718078">06  HELVETICA NEUE</text>
+      <g font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-weight="600" font-size="58px" fill="#12382f">
+        <text x="698.5" y="755" textLength="155" lengthAdjust="spacingAndGlyphs" letter-spacing="-2">GoWi</text>
+        <path d="M 890.5 675.0 V 758.0 M 874.5 712.0 H 906.5" fill="none" stroke="#249b68" stroke-width="10" stroke-linecap="square"/>
+        <text x="910.5" y="755" textLength="142" lengthAdjust="spacingAndGlyphs" letter-spacing="-2">ness</text>
+      </g>
+    </g><g>
+      <rect x="1117" y="565" width="405" height="350" rx="5" fill="#ffffff" stroke="#e6ebe8" stroke-width="2"/>
+      <text x="1137" y="600" font-family="Arial, sans-serif" font-size="15" font-weight="600" letter-spacing="1" fill="#718078">07  GEORGIA</text>
+      <g font-family="Georgia, Times New Roman, serif" font-weight="700" font-size="58px" fill="#12382f">
+        <text x="1133.5" y="755" textLength="155" lengthAdjust="spacingAndGlyphs" letter-spacing="-2">GoWi</text>
+        <path d="M 1325.5 675.0 V 758.0 M 1309.5 712.0 H 1341.5" fill="none" stroke="#249b68" stroke-width="10" stroke-linecap="square"/>
+        <text x="1345.5" y="755" textLength="142" lengthAdjust="spacingAndGlyphs" letter-spacing="-2">ness</text>
+      </g>
+    </g>
+</svg>

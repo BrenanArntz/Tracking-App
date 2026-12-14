@@ -1,3 +1,13 @@
+// Keep keyboard focus visible without drawing a ring after a pointer click.
+document.addEventListener('pointerdown', () => {
+  document.documentElement.setAttribute('data-pointer-focus', '');
+}, { capture: true });
+document.addEventListener('keydown', event => {
+  if (!event.altKey && !event.ctrlKey && !event.metaKey) {
+    document.documentElement.removeAttribute('data-pointer-focus');
+  }
+}, { capture: true });
+
 // Convert a Date or ISO string to the format a datetime-local input expects
 // (YYYY-MM-DDTHH:mm in local time). Avoids the value being cleared by the
 // browser when given an ISO string with a timezone suffix.
@@ -90,6 +100,125 @@ function utcToTimezoneDateTimeInput(value, timezone) {
   return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
 }
 
+const eventUrgencyWindowMs = 48 * 60 * 60 * 1000;
+let eventDetailsSchemaAvailable = null;
+let eventBadgePreviewEvents = [];
+
+function eventRulePreviewSamples(now, groupName, timezone, userId) {
+  if (!new URLSearchParams(location.search).has('event-urgency-samples')) return [];
+
+  const samples = [
+    ['in-progress', 'In progress · Going', -20 * 60 * 1000, 'going'],
+    ['going-soon', 'Starts in 12 hours · Going', 12 * 60 * 60 * 1000, 'going'],
+    ['maybe-tomorrow', 'Starts in 30 hours · Maybe', 30 * 60 * 60 * 1000, 'maybe'],
+    ['declined-tomorrow', 'Starts in 40 hours · Declined', 40 * 60 * 60 * 1000, 'not_going'],
+    ['no-response', 'Starts in 47 hours · No response', 47 * 60 * 60 * 1000, ''],
+    ['outside-window', 'Starts in 50 hours · No response', 50 * 60 * 60 * 1000, '']
+  ];
+
+  return samples.map(([id, label, offset, response]) => ({
+    id: `preview-event-${id}`,
+    groupName,
+    title: `Sample · ${label}`,
+    organizer: 'Alex',
+    datetime: new Date(now + offset).toISOString(),
+    timezone,
+    status: 'Confirmed',
+    location: 'Sample meeting point',
+    address: 'Preview-only sample address',
+    description: 'Preview sample only. This event is not saved to the group.',
+    instructions: '',
+    rsvps: response && userId ? { [userId]: response } : {},
+    previewOnly: true
+  }));
+}
+
+function getEventTimeBounds(event) {
+  const start = new Date(event.datetime).getTime();
+  if (!Number.isFinite(start)) return { start: NaN, end: NaN };
+
+  // Outings last through the end of their final local calendar day unless a
+  // later end date is supplied, matching the backup's multi-day event rule.
+  const timezone = event.timezone || getBrowserTimezone();
+  const firstDay = formatDateForTimezone(new Date(start), timezone);
+  const lastDay = event.endDate || event.end_date || firstDay;
+  const [year, month, day] = lastDay.split('-').map(Number);
+  const nextDay = new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10);
+  const end = new Date(localDateTimeToUTC(`${nextDay}T00:00`, timezone)).getTime();
+  return { start, end: Number.isFinite(end) && end > start ? end : NaN };
+}
+
+function refreshEventCardUrgency() {
+  clearTimeout(eventUrgencyTimer);
+  const now = Date.now();
+  let nextChangeAt = refreshUpcomingEventBadge(now);
+  document.querySelectorAll('#calendar-event-list .event-card').forEach(card => {
+    const start = Number(card.dataset.eventStartMs);
+    const end = Number(card.dataset.eventEndMs);
+    const urgent = Number.isFinite(start) && Number.isFinite(end)
+      && start <= now + eventUrgencyWindowMs && now < end;
+    const response = card.dataset.eventRsvp || '';
+    const urgentRsvp = urgent && ['going', 'maybe'].includes(response);
+
+    card.classList.toggle('is-urgent', urgent);
+    card.classList.toggle('is-urgent-rsvp', urgentRsvp);
+    card.querySelector('.event-date')?.classList.toggle('is-urgent', urgent);
+    const countdown = card.querySelector('.event-countdown');
+    if (countdown) {
+      countdown.hidden = !urgentRsvp;
+      if (urgentRsvp) {
+        const remaining = start - now;
+        const hour = 60 * 60 * 1000;
+        const hours = Math.floor(remaining / hour);
+        countdown.querySelector('.event-countdown-label').textContent = remaining <= 0 ? 'Happening now'
+          : hours ? `In ${hours} hour${hours === 1 ? '' : 's'}` : 'In less than an hour';
+        if (remaining > 0) nextChangeAt = Math.min(nextChangeAt, now + remaining % hour + 1);
+      }
+    }
+
+    if (Number.isFinite(start) && start - eventUrgencyWindowMs > now) {
+      nextChangeAt = Math.min(nextChangeAt, start - eventUrgencyWindowMs);
+    }
+    if (Number.isFinite(start) && start > now) nextChangeAt = Math.min(nextChangeAt, start);
+    if (Number.isFinite(end) && end > now) nextChangeAt = Math.min(nextChangeAt, end);
+  });
+
+  if (Number.isFinite(nextChangeAt)) {
+    const delay = Math.max(250, Math.min(nextChangeAt - now + 50, 2147483647));
+    eventUrgencyTimer = setTimeout(refreshEventCardUrgency, delay);
+  }
+}
+
+function refreshUpcomingEventBadge(now) {
+  const badge = document.getElementById('upcoming-event-badge');
+  const eventTab = badge.closest('button');
+  let showBadge = false;
+  let nextChangeAt = Infinity;
+  const userId = currentUser?.authUserId;
+
+  if (userId && document.getElementById('upcoming-event-badge-setting').checked) {
+    const group = getEffectiveGroupName();
+    const events = [...getStoredArray('evangelism_events'), ...eventBadgePreviewEvents];
+    // Use the whole group's list so filtering Events does not hide the badge.
+    for (const event of events) {
+      if (event.groupName !== group || /^cancel/i.test(event.status || '')
+        || !['going', 'maybe'].includes(event.rsvps?.[userId])) continue;
+      const { start, end } = getEventTimeBounds(event);
+      if (!(end > now)) continue;
+      const begins = start - eventUrgencyWindowMs;
+      if (begins > now) nextChangeAt = Math.min(nextChangeAt, begins);
+      else {
+        showBadge = true;
+        nextChangeAt = Math.min(nextChangeAt, end);
+      }
+    }
+  }
+
+  badge.hidden = !showBadge;
+  eventTab.setAttribute('aria-label', showBadge ? 'Events, upcoming outing' : 'Events');
+  return nextChangeAt;
+}
+
 // --- STATE MANAGEMENT ---
 let currentUser = null;
 let activeGroupName = null;
@@ -99,23 +228,36 @@ let selectedStatsScope = 'all-teams';
 let selectedStatsMetric = 'chats';
 let selectedStatsInterval = 'day';
 let eventsView = 'list';
+const eventFilters = [
+  { label: 'All Events' },
+  { label: 'Attending, Maybe', responses: ['going', 'maybe'] },
+  { label: 'No response', responses: [''] },
+  { label: 'Declined', responses: ['not_going'] }
+];
+let eventFilterIndex = 0;
+let eventUrgencyTimer = null;
 const pendingEventRsvpsKey = 'evangelism_pending_event_rsvps';
 let eventRsvpSyncPromise = null;
 let eventCalendarMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 let eventCalendarDate = new Date().toISOString().slice(0, 10);
-let witnessTeamFilter = 'all-teams';
+let eventCalendarRefreshVersion = 0;
+let eventCalendarTimezone = null;
+let dashboardSelectedTeams = null;
+let dashboardAvailableTeams = [];
 let logScopeFilter = 'all-teams';
 let chatCalendarMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+let selectedChatCalendarDate = '';
 let chatDateDefault = '';
+let chatDateDefaultTimezone = '';
 let chatTimeDefault = '';
 const chatLengthOptions = [
-  ['under-10m', '10 min'],
-  ['10-20m', '20 min'],
-  ['about-30m', '30 min'],
-  ['about-45m', '45 min'],
-  ['about-1h', '60 min'],
-  ['about-1-5h', '90 min'],
-  ['90m-plus', '90+ min']
+  ['under-10m', '10 min', 10],
+  ['10-20m', '20 min', 20],
+  ['about-30m', '30 min', 30],
+  ['about-45m', '45 min', 45],
+  ['about-1h', '60 min', 60],
+  ['about-1-5h', '90 min', 90],
+  ['90m-plus', '90+ min', 90, { openEnded: true }]
 ];
 const chatLengthLabels = new Map(chatLengthOptions);
 const chatReactionOptions = [
@@ -207,49 +349,6 @@ document.addEventListener('keydown', event => {
   }
 });
 
-const installAppButton = document.getElementById('install-app-button');
-const installAppInstructions = document.getElementById('install-app-instructions');
-const installAppInstructionsText = document.getElementById('install-app-instructions-text');
-let deferredInstallPrompt = null;
-
-function isRunningAsInstalledApp() {
-  const standaloneMode = window.matchMedia
-    && (window.matchMedia('(display-mode: standalone)').matches
-      || window.matchMedia('(display-mode: fullscreen)').matches);
-  return Boolean(standaloneMode || navigator.standalone === true);
-}
-
-function updateInstallAppButton() {
-  if (installAppButton) installAppButton.hidden = isRunningAsInstalledApp();
-  if (isRunningAsInstalledApp() && installAppInstructions) installAppInstructions.hidden = true;
-}
-
-function showInstallAppInstructions() {
-  if (!installAppInstructions || !installAppInstructionsText) return;
-
-  const userAgent = navigator.userAgent || '';
-  const isIOS = /iPhone|iPad|iPod/i.test(userAgent)
-    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const isAndroid = /Android/i.test(userAgent);
-
-  if (isIOS) {
-    installAppInstructionsText.textContent = 'To install, tap your browser’s Share button, then choose “Add to Home Screen.” In Chrome, open the Share menu first.';
-  } else if (isAndroid) {
-    installAppInstructionsText.textContent = 'Open your browser menu (⋮), then choose “Install app” or “Add to Home screen” and confirm.';
-  } else {
-    installAppInstructionsText.textContent = 'Use your browser’s install icon in the address bar, or open its menu and choose “Install app” or “Install this site as an app.”';
-  }
-
-  installAppInstructions.hidden = false;
-}
-
-updateInstallAppButton();
-
-window.addEventListener('beforeinstallprompt', (event) => {
-  event.preventDefault();
-  deferredInstallPrompt = event;
-});
-
 document.getElementById('team-log-disclosure').addEventListener('toggle', event => {
   if (event.target.open) {
     renderLogs();
@@ -268,18 +367,124 @@ function bindWitnessDisclosure(toggleId, contentId, period) {
 }
 bindWitnessDisclosure('witnesses-today-toggle', 'witnesses-today-content', 'today');
 bindWitnessDisclosure('witnesses-yesterday-toggle', 'witnesses-yesterday-content', 'yesterday');
+document.querySelector('#dashboard-today-chats .dashboard-section-toggle')?.addEventListener('click', event => {
+  const toggle = event.currentTarget;
+  const content = document.getElementById(toggle.getAttribute('aria-controls'));
+  if (!content) return;
+  content.hidden = !content.hidden;
+  toggle.setAttribute('aria-expanded', String(!content.hidden));
+});
 document.getElementById('home-new-chat')?.addEventListener('click', openChatProgressPicker);
 
-document.querySelectorAll('[data-witness-filter]').forEach(button => {
-  button.addEventListener('click', () => {
-    witnessTeamFilter = button.dataset.witnessFilter;
-    document.querySelectorAll('[data-witness-filter]').forEach(filterButton => {
-      filterButton.setAttribute('aria-pressed', String(filterButton.dataset.witnessFilter === witnessTeamFilter));
-    });
-    void renderWitnessesToday('today');
-    void renderWitnessesToday('yesterday');
-    void renderChatCalendar();
-  });
+const homeTeamFilterDialog = document.getElementById('home-team-filter-dialog');
+
+function homeTeamFilterStorageKey() {
+  const accountId = currentUser?.authUserId || currentUser?.email || 'local';
+  return `tracking-home-team-filter:${accountId}`;
+}
+
+function getDashboardTeamSelection() {
+  return Array.isArray(dashboardSelectedTeams) ? dashboardSelectedTeams : [];
+}
+
+function isDashboardTeamVisible(teamName) {
+  const selected = getDashboardTeamSelection();
+  return selected.length === 0 || selected.includes(String(teamName || ''));
+}
+
+function updateHomeTeamFilterLabel() {
+  const label = document.getElementById('home-team-filter-label');
+  if (!label) return;
+  const selected = getDashboardTeamSelection();
+  label.textContent = selected.length === 1 ? '1 team'
+    : selected.length ? `${selected.length} teams` : 'All teams';
+}
+
+function initializeDashboardTeamFilter() {
+  const available = loadLocalGroupsFromStorage()
+    .map(group => group.name)
+    .filter(name => name && name !== 'System')
+    .sort((first, second) => first.localeCompare(second));
+  dashboardAvailableTeams = [...new Set(available)];
+
+  let savedSelection = null;
+  try {
+    const saved = localStorage.getItem(homeTeamFilterStorageKey());
+    if (saved !== null) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) savedSelection = parsed.filter(name => dashboardAvailableTeams.includes(name));
+    }
+  } catch {
+    savedSelection = null;
+  }
+
+  if (savedSelection !== null && savedSelection.length) {
+    dashboardSelectedTeams = savedSelection;
+  } else {
+    const primaryTeam = currentUser?.primaryTeamName || getEffectiveGroupName();
+    dashboardSelectedTeams = primaryTeam && dashboardAvailableTeams.includes(primaryTeam)
+      ? [primaryTeam]
+      : dashboardAvailableTeams;
+  }
+  updateHomeTeamFilterLabel();
+}
+
+function renderHomeTeamFilterOptions() {
+  const options = document.getElementById('home-team-filter-options');
+  if (!options) return;
+  const selected = new Set(getDashboardTeamSelection());
+  options.replaceChildren(...dashboardAvailableTeams.map((teamName, index) => {
+    const label = document.createElement('label');
+    label.className = 'home-team-filter-option';
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.value = teamName;
+    checkbox.checked = selected.has(teamName);
+    checkbox.id = `home-team-filter-${index}`;
+    const text = document.createElement('span');
+    text.textContent = teamName;
+    label.append(checkbox, text);
+    return label;
+  }));
+  if (!dashboardAvailableTeams.length) {
+    const empty = document.createElement('p');
+    empty.className = 'empty-state';
+    empty.textContent = 'No teams are available yet.';
+    options.appendChild(empty);
+  }
+}
+
+async function openHomeTeamFilter() {
+  const dialog = homeTeamFilterDialog;
+  if (!dialog) return;
+  await loadChatLogsFromSupabase();
+  initializeDashboardTeamFilter();
+  if (!dashboardAvailableTeams.length) return;
+  renderHomeTeamFilterOptions();
+  dialog.showModal();
+}
+
+document.getElementById('home-team-filter-button')?.addEventListener('click', openHomeTeamFilter);
+document.getElementById('home-team-select-all')?.addEventListener('click', () => {
+  document.querySelectorAll('#home-team-filter-options input[type="checkbox"]').forEach(input => { input.checked = true; });
+});
+document.getElementById('home-team-clear-all')?.addEventListener('click', () => {
+  document.querySelectorAll('#home-team-filter-options input[type="checkbox"]').forEach(input => { input.checked = false; });
+});
+document.getElementById('home-team-filter-cancel')?.addEventListener('click', () => homeTeamFilterDialog?.close());
+document.getElementById('home-team-filter-apply')?.addEventListener('click', () => {
+  const chosen = Array.from(document.querySelectorAll('#home-team-filter-options input[type="checkbox"]:checked'))
+    .map(input => input.value);
+  if (!chosen.length) return;
+  dashboardSelectedTeams = chosen;
+  localStorage.setItem(homeTeamFilterStorageKey(), JSON.stringify(chosen));
+  updateHomeTeamFilterLabel();
+  homeTeamFilterDialog?.close();
+  void renderWitnessesToday('today');
+  void renderWitnessesToday('yesterday');
+  renderChatCalendar();
+  void renderTeamAchievements();
+  renderDashboardRecentTotals(getStoredArray('evangelism_logs'));
 });
 
 document.querySelectorAll('[data-log-scope]').forEach(button => {
@@ -333,48 +538,6 @@ function setChatLogBackLink(entryPoint) {
   back.textContent = fromStats ? '← Back to Stats' : '← Back to Home';
 }
 
-window.addEventListener('appinstalled', () => {
-  deferredInstallPrompt = null;
-  updateInstallAppButton();
-});
-
-if (installAppButton) {
-  installAppButton.addEventListener('click', async () => {
-    if (isRunningAsInstalledApp()) {
-      updateInstallAppButton();
-      return;
-    }
-
-    if (!deferredInstallPrompt) {
-      showInstallAppInstructions();
-      return;
-    }
-
-    const installPrompt = deferredInstallPrompt;
-    deferredInstallPrompt = null;
-
-    try {
-      await installPrompt.prompt();
-      const choice = await installPrompt.userChoice;
-      if (choice.outcome === 'accepted') {
-        installAppButton.hidden = true;
-      } else {
-        showInstallAppInstructions();
-      }
-    } catch (error) {
-      console.warn('App installation prompt failed:', error);
-      showInstallAppInstructions();
-    }
-  });
-}
-
-const dismissInstallAppInstructionsButton = document.getElementById('dismiss-install-app-instructions');
-if (dismissInstallAppInstructionsButton && installAppInstructions) {
-  dismissInstallAppInstructionsButton.addEventListener('click', () => {
-    installAppInstructions.hidden = true;
-  });
-}
-
 function getStoredArray(key) {
   try {
     const value = localStorage.getItem(key);
@@ -420,6 +583,24 @@ async function loadTeamDataFromSupabase() {
     console.warn('Unable to load team data from Supabase, using localStorage fallback.', error);
     return getStoredArray('evangelism_team');
   }
+}
+
+async function loadOwnProfileDetails(userId) {
+  const localKey = `evangelism_profile_${userId || 'local'}`;
+  const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
+  if (!supabase || !userId) {
+    try { return JSON.parse(localStorage.getItem(localKey) || '{}'); } catch { return {}; }
+  }
+  const { data, error } = await supabase
+    .from('users')
+    .select('profile')
+    .eq('auth_user_id', userId)
+    .maybeSingle();
+  if (error) {
+    console.warn('Optional profile details are unavailable:', error.message);
+    return {};
+  }
+  return data?.profile && typeof data.profile === 'object' ? data.profile : {};
 }
 
 async function loadTeamPhotosFromSupabase() {
@@ -488,6 +669,7 @@ async function loadChatLogsFromSupabase() {
 
     const mapped = data.map(log => ({
       id: log.id,
+      groupId: log.group_id || '',
       authorId: log.author_id,
       authorName: getChatAuthorName({ authorId: log.author_id }) || log.author_name || '',
       groupName: log.group_name || log.groups?.name || getEffectiveGroupName(),
@@ -514,36 +696,88 @@ async function loadChatLogsFromSupabase() {
   }
 }
 
-async function loadEventsFromSupabase() {
+function setEventLoadStatus(message, { retryable = false } = {}) {
+  const status = document.getElementById('event-load-status');
+  if (!status) return;
+  status.replaceChildren();
+  if (!message) return;
+
+  status.append(document.createTextNode(message));
+  if (retryable) {
+    status.append(document.createTextNode(' '));
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'event-load-retry';
+    retry.textContent = 'Retry';
+    retry.addEventListener('click', async () => {
+      retry.disabled = true;
+      retry.textContent = 'Retrying…';
+      await renderCalendar();
+    }, { once: true });
+    status.append(retry);
+  }
+}
+
+function showEventLoadFallbackStatus() {
+  const hasCachedEvents = getStoredArray('evangelism_events').some(event => event.groupName === getEffectiveGroupName());
+  if (hasCachedEvents) setEventLoadStatus('');
+  else setEventLoadStatus('Live events could not be loaded. Check your connection and retry.', { retryable: true });
+}
+
+async function loadEventsFromSupabase(groupTimezone, isCurrent) {
   const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
   if (!supabase) return getStoredArray('evangelism_events');
 
   try {
     const groupId = await getEffectiveGroupIdAsync();
-    const groupTimezone = await getEffectiveGroupTimezone();
-    const { data: eventsData, error: eventsError } = await supabase
-      .from('events')
-      // Stay within the columns granted for event browsing in tracking-app-dev.
-      .select('id, group_id, title, event_datetime, event_timezone, status, location, description')
+    if (!isCurrent()) return [];
+    const requiredColumns = 'id, group_id, title, event_datetime, event_timezone, status, location, description';
+    const detailsColumns = 'end_date, address, instructions';
+    let includeDetails = true;
+    let includeOrganizer = true;
+    const readEvents = () => supabase.from('events')
+      .select([requiredColumns, includeDetails && detailsColumns, includeOrganizer && 'organizer_name'].filter(Boolean).join(', '))
       .eq('group_id', groupId);
+    let { data: eventsData, error: eventsError } = await readEvents();
+    // Older schemas can lack either set of optional columns. Retry the read
+    // with just the unavailable fields removed.
+    while (eventsError && isCurrent()) {
+      const message = eventsError.message || '';
+      if (includeDetails && /address|instructions|end_date/i.test(message)) includeDetails = false;
+      else if (includeOrganizer && /organizer_name/i.test(message)) includeOrganizer = false;
+      else break;
+      ({ data: eventsData, error: eventsError } = await readEvents());
+      if (!isCurrent()) return [];
+    }
+    if (!isCurrent()) return [];
 
     if (eventsError || !eventsData) {
       console.warn('Supabase events query failed:', eventsError ? eventsError.message : 'No data returned.');
-      const loadStatus = document.getElementById('event-load-status');
-      if (loadStatus) loadStatus.textContent = 'Events could not be loaded. Check your connection and try again.';
+      showEventLoadFallbackStatus();
       return getStoredArray('evangelism_events');
     }
+    eventDetailsSchemaAvailable = includeDetails;
     const loadStatus = document.getElementById('event-load-status');
-    if (loadStatus) loadStatus.textContent = '';
 
     const eventIds = eventsData.map(e => String(e.id));
     let rsvpsByEvent = {};
+    // Preserve the signed-in user's last local choice if RSVP reads are
+    // temporarily unavailable; the server remains authoritative when it can
+    // return a row.
+    const cachedEvents = getStoredArray('evangelism_events');
+    cachedEvents.forEach(event => {
+      const ownResponse = event.rsvps?.[currentUser?.authUserId];
+      if (ownResponse && eventIds.includes(String(event.id))) {
+        rsvpsByEvent[String(event.id)] = { [currentUser.authUserId]: ownResponse };
+      }
+    });
 
     if (eventIds.length > 0) {
       const { data: rsvpsData, error: rsvpsError } = await supabase
         .from('event_rsvps')
         .select('event_id, user_id, response')
         .in('event_id', eventIds);
+      if (!isCurrent()) return [];
 
       if (!rsvpsError && rsvpsData) {
         rsvpsData.forEach(r => {
@@ -563,24 +797,39 @@ async function loadEventsFromSupabase() {
         rsvpsByEvent[rsvp.eventId][rsvp.userId] = rsvp.response;
       });
 
+    const cachedById = new Map(cachedEvents.map(event => [String(event.id), event]));
     const mapped = eventsData.map(event => ({
       id: String(event.id),
       groupName: getEffectiveGroupName(),
       title: event.title,
+      organizer: includeOrganizer ? event.organizer_name || '' : cachedById.get(String(event.id))?.organizer || '',
       datetime: event.event_datetime,
       timezone: event.event_timezone || groupTimezone,
+      endDate: event.end_date || cachedById.get(String(event.id))?.endDate || '',
       status: event.status || 'Confirmed',
       location: event.location,
+      address: event.address || cachedById.get(String(event.id))?.address || '',
       description: event.description || '',
+      instructions: event.instructions || cachedById.get(String(event.id))?.instructions || '',
       rsvps: rsvpsByEvent[String(event.id)] || {}
     }));
+
+    if (loadStatus) {
+      const detailsNeedMigration = eventDetailsSchemaAvailable === false
+        && mapped.some(event => event.address || event.instructions || event.endDate);
+      if (detailsNeedMigration) {
+        loadStatus.textContent = 'This deployment needs the event details database update to sync addresses, instructions, and final dates to your group.';
+      } else {
+        loadStatus.textContent = '';
+      }
+    }
 
     localStorage.setItem('evangelism_events', JSON.stringify(mapped));
     return mapped;
   } catch (error) {
+    if (!isCurrent()) return [];
     console.warn('Unable to load events from Supabase, using localStorage fallback.', error);
-    const loadStatus = document.getElementById('event-load-status');
-    if (loadStatus) loadStatus.textContent = 'Events could not be loaded. Check your connection and try again.';
+    showEventLoadFallbackStatus();
     return getStoredArray('evangelism_events');
   }
 }
@@ -613,20 +862,11 @@ async function syncPendingEventRsvps() {
     const userId = currentUser?.authUserId;
     if (!userId) return false;
     let pending = readPendingEventRsvps().filter(item => String(item.userId) === String(userId));
-    if (!pending.length) {
-      const status = document.getElementById('event-rsvp-status');
-      if (status) status.textContent = '';
-      return false;
-    }
+    if (!pending.length) return false;
 
     const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
-    if (!supabase || navigator.onLine === false) {
-      const status = document.getElementById('event-rsvp-status');
-      if (status) status.textContent = 'RSVP queued. It will retry when the connection returns.';
-      return false;
-    }
+    if (!supabase || navigator.onLine === false) return false;
 
-    const status = document.getElementById('event-rsvp-status');
     try {
       while (pending.length) {
         const item = pending[0];
@@ -639,11 +879,21 @@ async function syncPendingEventRsvps() {
           continue;
         }
 
+        // This security-definer RPC validates the user's access to the event,
+        // including linked teams, and upserts by the unique event/user pair.
         const { error } = await supabase.rpc('gowitness_event_rsvp', {
           p_event_id: latest.eventId,
           p_response: latest.response
         });
         if (error) throw error;
+
+        const cachedEvents = getStoredArray('evangelism_events');
+        const cachedEvent = cachedEvents.find(event => String(event.id) === String(latest.eventId));
+        if (cachedEvent) {
+          cachedEvent.rsvps = cachedEvent.rsvps || {};
+          cachedEvent.rsvps[latest.userId] = latest.response;
+          localStorage.setItem('evangelism_events', JSON.stringify(cachedEvents));
+        }
 
         const remaining = readPendingEventRsvps().filter(candidate => !(
           String(candidate.eventId) === String(latest.eventId)
@@ -655,11 +905,9 @@ async function syncPendingEventRsvps() {
         pending = remaining.filter(candidate => String(candidate.userId) === String(userId));
       }
 
-      if (status) status.textContent = '';
       return true;
     } catch (error) {
       console.warn('Pending RSVP could not sync:', error.message);
-      if (status) status.textContent = 'RSVP queued. It will retry automatically.';
       return false;
     }
   })().finally(() => {
@@ -668,16 +916,8 @@ async function syncPendingEventRsvps() {
   return eventRsvpSyncPromise;
 }
 
-window.addEventListener('online', () => {
-  void syncPendingEventRsvps().then(synced => {
-    if (synced) void renderCalendar();
-  });
-});
-window.setInterval(() => {
-  void syncPendingEventRsvps().then(synced => {
-    if (synced) void renderCalendar();
-  });
-}, 30000);
+window.addEventListener('online', () => void syncPendingEventRsvps());
+window.setInterval(() => void syncPendingEventRsvps(), 30000);
 
 async function loadResourcesFromSupabase() {
   const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
@@ -1080,6 +1320,10 @@ async function loadChatReactionUsers(chatId, reactionName) {
   return (data || []).map(reaction => reaction.full_name);
 }
 
+function formatReactionCount(count) {
+  return `${count} reaction${count === 1 ? '' : 's'}`;
+}
+
 function renderChatReactionControls(log, reactions, unavailable = false) {
   const chatId = String(log.id);
   if (unavailable) {
@@ -1096,12 +1340,14 @@ function renderChatReactionControls(log, reactions, unavailable = false) {
       selected: matching.some(reaction => String(reaction.userId) === String(currentUser.authUserId))
     };
   });
+  const visibleReactions = activeReactions.filter(option => option.count > 0);
+  const reactionTotal = visibleReactions.reduce((total, option) => total + option.count, 0);
 
   return `
     <div class="chat-reactions" data-chat-id="${escapeHtml(chatId)}">
       <div class="chat-reaction-picker-wrap">
-        <button type="button" class="chat-react-toggle" aria-haspopup="true" aria-expanded="false">
-          <span aria-hidden="true">+</span> React
+        <button type="button" class="chat-react-toggle" aria-haspopup="true" aria-expanded="false" aria-label="Add a reaction" title="Add a reaction">
+          <span aria-hidden="true">😊</span>
         </button>
         <div class="chat-reaction-picker" role="group" aria-label="Choose a reaction" hidden>
           ${activeReactions.map(option => `
@@ -1113,19 +1359,20 @@ function renderChatReactionControls(log, reactions, unavailable = false) {
           `).join('')}
         </div>
       </div>
-      ${activeReactions.some(option => option.count > 0) ? `
-        <div class="chat-reaction-summary" role="group" aria-label="Current reactions">
-          ${activeReactions.filter(option => option.count > 0).map(option => `
+      ${reactionTotal ? `
+        <div class="chat-reaction-summary reaction-stack" role="group" aria-label="${formatReactionCount(reactionTotal)} total">
+          ${visibleReactions.map(option => `
             <span class="chat-reaction-summary-item">
-              <button type="button" class="chat-reaction-btn chat-reaction-summary-btn ${option.selected ? 'active' : ''}"
+              <button type="button" class="chat-reaction-btn chat-reaction-summary-btn reaction-stack-button ${option.selected ? 'active' : ''}"
                 data-chat-id="${escapeHtml(chatId)}" data-reaction="${option.name}"
-                aria-label="${option.name}: ${option.count} reactions. Click to react; press and hold to see who reacted."
-                aria-pressed="${option.selected}" title="Click to react; press and hold to see who reacted">
-                <span aria-hidden="true">${option.emoji}</span><span class="chat-reaction-count">${option.count}</span>
+                aria-label="${option.name}: ${formatReactionCount(option.count)}. Click to react; press and hold to see who reacted."
+                aria-pressed="${option.selected}" title="${option.name}: ${formatReactionCount(option.count)}. Press and hold to see who reacted.">
+                <span aria-hidden="true">${option.emoji}</span>
               </button>
               <span class="chat-reaction-voters" role="status" hidden></span>
             </span>
           `).join('')}
+          <span class="reaction-stack-total" aria-hidden="true">${reactionTotal}</span>
         </div>
       ` : ''}
     </div>
@@ -1352,8 +1599,8 @@ function syncLogCounters(isEdit = false) {
   const showHeard = progressValue >= 4 && progressValue <= 7;
   const showProfessed = progressValue === 7;
 
-  heardRow.style.display = showHeard ? 'block' : 'none';
-  professedRow.style.display = showProfessed ? 'block' : 'none';
+  heardRow.style.display = showHeard ? (isEdit ? 'block' : '') : 'none';
+  professedRow.style.display = showProfessed ? (isEdit ? 'block' : '') : 'none';
 
   if (showHeard && Number(heardInput.value || 0) < 1) {
     heardInput.value = 1;
@@ -1362,6 +1609,48 @@ function syncLogCounters(isEdit = false) {
   if (showProfessed && Number(professedInput.value || 0) < 1) {
     professedInput.value = 1;
   }
+  if (showProfessed && !isEdit) syncWitnessProfessionCounts();
+}
+
+function syncWitnessProfessionCounts(changedInput = null) {
+  const heardInput = document.getElementById('heard-gospel-count');
+  const professedInput = document.getElementById('professed-count');
+  const professedRow = document.getElementById('professed-row');
+  if (!heardInput || !professedInput || professedRow?.style.display === 'none') return;
+
+  const normalize = (input) => {
+    const value = Number(input.value);
+    if (!Number.isFinite(value)) return null;
+    const min = Number(input.min || 1);
+    const max = Number(input.max || Number.MAX_SAFE_INTEGER);
+    const next = Math.min(max, Math.max(min, Math.trunc(value)));
+    input.value = String(next);
+    return next;
+  };
+
+  const heard = normalize(heardInput);
+  const professed = normalize(professedInput);
+  if (heard === null || professed === null) return;
+
+  if (changedInput === professedInput && professed > heard) {
+    heardInput.value = String(professed);
+  } else if (changedInput === heardInput && heard < professed) {
+    professedInput.value = String(heard);
+  } else if (!changedInput && professed > heard) {
+    heardInput.value = String(professed);
+  }
+}
+
+for (const inputId of ['professed-count', 'heard-gospel-count']) {
+  const countInput = document.getElementById(inputId);
+  countInput?.addEventListener('click', () => countInput.select());
+  countInput?.addEventListener('input', () => {
+    if (countInput.value !== '') syncWitnessProfessionCounts(countInput);
+  });
+  countInput?.addEventListener('change', () => {
+    if (countInput.value === '') countInput.value = countInput.min || '1';
+    syncWitnessProfessionCounts(countInput);
+  });
 }
 
 function getEffectiveGroupName() {
@@ -1411,6 +1700,7 @@ async function setEffectiveGroupTimezone(timezone) {
 async function setActiveGroupContext(groupName) {
   if (!groupName || !currentUser || currentUser.role !== 'super_admin') return;
   activeGroupName = groupName;
+  initializeDashboardTeamFilter();
   localStorage.setItem('evangelism_active_group', groupName);
   groupBadge.textContent = `${groupName} (Admin View)`;
   document.getElementById('rename-team-card').style.display = 'block';
@@ -1437,6 +1727,31 @@ async function setActiveGroupContext(groupName) {
 // --- DOM ELEMENTS ---
 const authScreen = document.getElementById('auth-screen');
 const dashboardScreen = document.getElementById('dashboard-screen');
+const backToTop = document.getElementById('back-to-top');
+const backToTopThreshold = 320;
+
+function updateBackToTop() {
+  const page = document.documentElement;
+  const visible = dashboardScreen.classList.contains('active')
+    && page.scrollHeight - page.clientHeight > backToTopThreshold
+    && window.scrollY > backToTopThreshold;
+  backToTop.classList.toggle('is-visible', visible);
+  backToTop.tabIndex = visible ? 0 : -1;
+}
+
+window.addEventListener('scroll', updateBackToTop, { passive: true });
+window.addEventListener('resize', updateBackToTop);
+new ResizeObserver(updateBackToTop).observe(dashboardScreen);
+backToTop.addEventListener('click', () => {
+  const heading = dashboardScreen.querySelector('.tab-content.active h1, .tab-content.active h2');
+  if (heading) {
+    if (!heading.hasAttribute('tabindex')) heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+  }
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  window.scrollTo({ top: 0, behavior: reducedMotion ? 'instant' : 'smooth' });
+});
+
 const loginForm = document.getElementById('login-form');
 const logoutBtn = document.getElementById('logout-btn');
 const staySignedInCheckbox = document.getElementById('stay-signed-in');
@@ -1449,19 +1764,19 @@ const groupBadge = document.getElementById('group-badge');
 
 const navTeamTab = document.getElementById('nav-team-tab');
 const navAdminTab = document.getElementById('nav-admin-tab');
+const navOwnerOperationsTab = document.getElementById('nav-owner-operations-tab');
 const tabBtns = document.querySelectorAll('.tab-btn');
 const tabContents = document.querySelectorAll('.tab-content');
 const moreMenuToggle = document.getElementById('more-menu-toggle');
 const moreMenu = document.getElementById('more-menu');
 const chatProgressPicker = document.getElementById('chat-progress-picker');
+const recentWitnessChatsDialog = document.getElementById('recent-witness-chats-dialog');
 const chatProgressSelect = document.getElementById('chat-progress');
 const chatProgressTrigger = document.getElementById('chat-progress-trigger');
 const chatProgressTriggerLabel = document.getElementById('chat-progress-trigger-label');
 const chatProgressOptions = Array.from(document.querySelectorAll('[data-chat-progress-choice]'));
 const chatDateTimePicker = document.getElementById('chat-date-time-picker');
 const chatDateTimeEditorForm = document.getElementById('chat-date-time-editor-form');
-const chatDateEditor = document.getElementById('chat-date-editor');
-const chatTimeEditor = document.getElementById('chat-time-editor');
 const chatDateTimeTrigger = document.getElementById('chat-date-time-trigger');
 const chatDurationSelect = document.getElementById('chat-duration');
 const chatDurationTrigger = document.getElementById('chat-duration-trigger');
@@ -1470,13 +1785,14 @@ const chatDurationLabel = document.getElementById('chat-duration-label');
 // Keep dashboard summaries on Home, the personal goal on Account, and the full log on its own tab.
 const homeDashboardContent = document.getElementById('home-dashboard-content');
 ['witnesses-today-disclosure', 'witnesses-yesterday-disclosure',
-  'team-achievements-card', 'chat-calendar-card'].forEach(id => {
+  'team-achievements-card'].forEach(id => {
   const card = document.getElementById(id);
   if (card && homeDashboardContent) homeDashboardContent.append(card);
 });
-const personalGoal = document.querySelector('.personal-goal-card');
-const accountPersonalGoalSlot = document.getElementById('account-personal-goal-slot');
-if (personalGoal && accountPersonalGoalSlot) accountPersonalGoalSlot.append(personalGoal);
+const dashboardTodayChats = document.getElementById('dashboard-today-chats');
+if (dashboardTodayChats && homeDashboardContent) homeDashboardContent.append(dashboardTodayChats);
+const dashboardChatCalendar = document.getElementById('chat-calendar-card');
+if (dashboardChatCalendar && homeDashboardContent) homeDashboardContent.append(dashboardChatCalendar);
 const fullChatLogSlot = document.getElementById('full-chat-log-slot');
 const teamLogDisclosure = document.getElementById('team-log-disclosure');
 if (teamLogDisclosure && fullChatLogSlot) {
@@ -1489,6 +1805,352 @@ renderChatDateTime();
 renderChatDuration();
 chatProgressTrigger.addEventListener('click', openChatProgressPicker);
 document.getElementById('close-chat-progress-picker').addEventListener('click', () => chatProgressPicker.close());
+document.getElementById('close-recent-witness-chats').addEventListener('click', () => recentWitnessChatsDialog.close());
+document.querySelectorAll('dialog').forEach(dialog => {
+  dialog.addEventListener('click', event => {
+    if (event.target !== dialog || !dialog.open || dialog.dataset.busy) return;
+    const bounds = dialog.getBoundingClientRect();
+    if (event.clientX < bounds.left || event.clientX > bounds.right
+      || event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close();
+  });
+});
+
+const voiceMemo = document.getElementById('voice-memo');
+const voiceMemoStatus = document.getElementById('voice-memo-status');
+const voiceMemoClock = document.getElementById('voice-memo-clock');
+const voiceMemoCountdown = document.getElementById('voice-memo-countdown');
+const voiceMemoFields = document.getElementById('voice-memo-fields');
+const finishVoiceMemo = document.getElementById('finish-voice-memo');
+const installVoiceMemo = document.getElementById('install-voice-memo');
+const cancelVoiceMemo = document.getElementById('cancel-voice-memo');
+const voiceMemoLimit = 90_000;
+document.getElementById('voice-memo-limit').textContent = formatVoiceElapsed(voiceMemoLimit);
+let voiceSession;
+
+function formatVoiceElapsed(milliseconds) {
+  const seconds = Math.floor(milliseconds / 1000);
+  return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+}
+
+function showVoiceMemoState(title, message = '', action = 'Cancel') {
+  document.getElementById('voice-memo-title').textContent = title;
+  voiceMemoStatus.textContent = message;
+  cancelVoiceMemo.textContent = action;
+  voiceMemoClock.hidden = true;
+  voiceMemoCountdown.hidden = true;
+  voiceMemoFields.hidden = true;
+  finishVoiceMemo.hidden = true;
+  installVoiceMemo.hidden = true;
+}
+
+function releaseVoiceSession(session) {
+  clearInterval(session.clock);
+  clearTimeout(session.timeout);
+  session.parts.clear();
+  session.localRecording?.cancel();
+  session.localRecording = null;
+  const recognition = session.recognition;
+  if (recognition) {
+    recognition.onstart = recognition.onresult = recognition.onerror = recognition.onend = null;
+    if (['starting', 'recording', 'processing'].includes(session.phase)) recognition.abort();
+    session.recognition = null;
+  }
+}
+
+function voiceSessionActive(session) {
+  return Boolean(session && voiceSession === session && voiceMemo.open);
+}
+
+function failVoiceMemo(session, title = 'Voice transcription failed', message = '') {
+  if (!voiceSessionActive(session)) return;
+  releaseVoiceSession(session);
+  session.phase = 'failed';
+  showVoiceMemoState(title, message, 'Dismiss');
+  cancelVoiceMemo.focus();
+}
+
+function applyVoiceMemo(result) {
+  const setValue = (id, value, shouldReplace = (field) => !field.value.trim()) => {
+    const field = document.getElementById(id);
+    if (value === undefined || value === '' || !shouldReplace(field)) return;
+    field.value = String(value);
+  };
+  setValue('person-name', result.person);
+  if (!chatLocationEdited && result.location) {
+    newChatLocationInput.value = result.location;
+    chatLocationEdited = true;
+  }
+  setValue('chat-church', result.church);
+  if (result.outcome !== undefined) {
+    chatProgressSelect.value = String(result.outcome);
+    chatProgressSelect.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  const setDefaultCount = (id, value) => {
+    if (Number(value) >= 1) setValue(id, Math.min(100, Math.trunc(Number(value))), field => field.value === '1');
+  };
+  setDefaultCount('heard-gospel-count', result.hearers);
+  setDefaultCount('professed-count', result.professions);
+  syncWitnessProfessionCounts();
+
+  if (result.occurredAt) {
+    const [date, time] = result.occurredAt.split('T');
+    setValue('chat-date', date, field => !field.value || field.value === chatDateDefault);
+    setValue('chat-time', time, field => !field.value || field.value === chatTimeDefault);
+    renderChatDateTime();
+    autofillChatLocation();
+  }
+  if (result.duration && chatDurationSelect.selectedIndex === 0) {
+    chatDurationSelect.value = result.duration;
+    renderChatDuration();
+  }
+
+  if (result.witnessNames.length) {
+    const group = getEffectiveGroupName();
+    const members = getStoredArray('evangelism_team').filter(member => member.groupName === group);
+    const selected = [...document.querySelectorAll('#evangelists-checkbox-group input:checked')].map(input => input.value);
+    for (const name of result.witnessNames) {
+      const query = normalizeChatParticipant(name.replace(/^@/, ''));
+      if (!query) continue;
+      const matches = members.filter(member => {
+        const fullName = normalizeChatParticipant(member.name);
+        return fullName === query || fullName.split(' ')[0] === query;
+      });
+      if (matches.length === 1) selected.push(matches[0].authUserId || matches[0].name);
+    }
+    if (selected.length) renderEvangelistCheckboxes(undefined, selected);
+  }
+
+  const notes = document.getElementById('chat-notes');
+  const noteKey = (value) => value.trim().replace(/\.+$/, '').toLowerCase();
+  const knownNotes = new Set(notes.value.split(/[.\n]+/).map(noteKey));
+  const additions = result.notes.filter(note => !knownNotes.has(noteKey(note)));
+  if (additions.length) {
+    notes.value = [notes.value.trimEnd(), additions.join(' ')].filter(Boolean).join('\n');
+    notes.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  voiceMemo.close();
+}
+
+async function completeVoiceTranscript(session, text) {
+  if (!voiceSessionActive(session)) return;
+  if (!text) {
+    failVoiceMemo(session, 'Voice transcription failed', 'The browser returned no words. Wait for the recording timer before speaking.');
+    return;
+  }
+  try {
+    const { extractVoiceMemo } = await import('./voice-memo-fields.mjs');
+    if (!voiceSessionActive(session)) return;
+    const now = new Date();
+    const timezone = await getEffectiveGroupTimezone();
+    if (!voiceSessionActive(session)) return;
+    const { year, month, day, hour, minute } = getTimezoneDateParts(now, timezone);
+    const time = `${hour}:${String(Math.floor(Number(minute) / 15) * 15).padStart(2, '0')}`;
+    const timestamp = `${year}-${month}-${day}T${time}`;
+    const reference = new Date(`${year}-${month}-${day}T${hour}:${minute}`);
+    const result = extractVoiceMemo(text, timestamp, chatLengthOptions, reference);
+    if (!Object.values(result).some(value => Array.isArray(value) ? value.length : value !== '' && value !== undefined)) {
+      failVoiceMemo(session, 'Voice transcription failed', 'Speech was recognized, but it did not match a chat detail. Try “I spoke with Dave for thirty minutes.”');
+      return;
+    }
+    applyVoiceMemo(result);
+  } catch (error) {
+    console.warn('Unable to fill voice memo fields:', error);
+    failVoiceMemo(session);
+  }
+}
+
+function finishVoiceRecording(session) {
+  if (!voiceSessionActive(session) || session.phase !== 'recording') return;
+  session.phase = 'processing';
+  clearInterval(session.clock);
+  clearTimeout(session.timeout);
+  showVoiceMemoState('Filling in your chat…');
+  cancelVoiceMemo.focus();
+  if (session.localRecording) {
+    session.timeout = setTimeout(() => failVoiceMemo(session), 180_000);
+    session.localRecording.transcribe().then(
+      (text) => {
+        if (session.phase === 'processing') completeVoiceTranscript(session, text.trim());
+      },
+      () => {
+        if (session.phase === 'processing') failVoiceMemo(session);
+      },
+    );
+    return;
+  }
+  session.timeout = setTimeout(() => failVoiceMemo(session), 15_000);
+  try {
+    session.recognition.stop();
+  } catch {
+    failVoiceMemo(session);
+  }
+}
+
+function prepareVoiceRecording(session) {
+  if (!voiceSessionActive(session)) return;
+  session.phase = 'countdown';
+  showVoiceMemoState('Voice memo');
+  voiceMemoFields.hidden = false;
+  voiceMemoCountdown.hidden = false;
+  const secondsLabel = document.getElementById('voice-memo-countdown-seconds');
+  let seconds = 3;
+  secondsLabel.textContent = seconds;
+  session.clock = setInterval(() => {
+    seconds -= 1;
+    if (seconds === 0) startVoiceRecording(session);
+    else secondsLabel.textContent = seconds;
+  }, 1000);
+}
+
+function showVoiceRecording(session) {
+  if (!voiceSessionActive(session)) return;
+  session.phase = 'recording';
+  showVoiceMemoState('Recording voice memo');
+  document.getElementById('voice-memo-elapsed').textContent = '0:00';
+  voiceMemoClock.hidden = false;
+  voiceMemoFields.hidden = false;
+  finishVoiceMemo.hidden = false;
+  const startedAt = performance.now();
+  session.clock = setInterval(() => {
+    const elapsed = Math.min(voiceMemoLimit, performance.now() - startedAt);
+    document.getElementById('voice-memo-elapsed').textContent = formatVoiceElapsed(elapsed);
+  }, 250);
+  session.timeout = setTimeout(() => finishVoiceRecording(session), voiceMemoLimit);
+}
+
+async function startLocalVoiceRecording(session) {
+  try {
+    const { recordVoiceLocally } = await import('./voice-transcription.js');
+    if (!voiceSessionActive(session)) return;
+    const recording = await recordVoiceLocally(() => failVoiceMemo(session, 'Recording interrupted'));
+    if (!voiceSessionActive(session) || session.phase !== 'starting') {
+      recording.cancel();
+      return;
+    }
+    session.localRecording = recording;
+    showVoiceRecording(session);
+  } catch (error) {
+    if (error.name === 'NotAllowedError') {
+      failVoiceMemo(session, 'Microphone access is off', 'Enable microphone access in your browser settings, or continue with manual entry.');
+    } else failVoiceMemo(session, 'Voice memo unavailable', 'The microphone could not start. You can still fill in the chat manually.');
+  }
+}
+
+function startVoiceRecording(session) {
+  if (!voiceSessionActive(session) || session.phase !== 'countdown') return;
+  clearInterval(session.clock);
+  session.phase = 'starting';
+  showVoiceMemoState('Voice memo', 'Waiting for microphone access…');
+  cancelVoiceMemo.focus();
+  if (session.useLocalRecorder) {
+    startLocalVoiceRecording(session);
+    return;
+  }
+  const recognition = new session.engine();
+  recognition.lang = session.lang;
+  recognition.processLocally = true;
+  recognition.continuous = true;
+  recognition.interimResults = false;
+  session.recognition = recognition;
+  recognition.onstart = () => showVoiceRecording(session);
+  recognition.onresult = (event) => {
+    if (!voiceSessionActive(session)) return;
+    for (let index = event.resultIndex; index < event.results.length; index += 1) {
+      const result = event.results[index];
+      if (result.isFinal) session.parts.set(index, result[0].transcript);
+    }
+  };
+  recognition.onerror = ({ error }) => {
+    if (error === 'not-allowed' || error === 'service-not-allowed') {
+      failVoiceMemo(session, 'Microphone access is off', 'Enable microphone access in your browser settings, or continue with manual entry.');
+    } else if (error === 'aborted' || error === 'audio-capture') {
+      failVoiceMemo(session, 'Recording interrupted');
+    } else if (error === 'no-speech') {
+      failVoiceMemo(session, 'Voice transcription failed', 'The browser did not detect speech. Wait for the recording timer before speaking.');
+    } else if (error === 'language-not-supported' || error === 'network') {
+      failVoiceMemo(session, 'Voice transcription failed', 'On-device speech recognition could not start. Try reopening the recorder or enter the chat manually.');
+    } else failVoiceMemo(session);
+  };
+  recognition.onend = () => {
+    if (!voiceSessionActive(session)) return;
+    const finished = session.phase === 'processing';
+    session.phase = 'ended';
+    if (!finished) {
+      failVoiceMemo(session, 'Recording interrupted');
+      return;
+    }
+    const text = [...session.parts.values()].join(' ').trim();
+    releaseVoiceSession(session);
+    completeVoiceTranscript(session, text);
+  };
+  try {
+    recognition.start();
+  } catch {
+    failVoiceMemo(session);
+  }
+}
+
+async function openVoiceMemo() {
+  if (voiceMemo.open || !document.getElementById('tab-tracker').classList.contains('active')) return;
+  const engine = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+  const lang = 'en-US';
+  if (voiceSession) releaseVoiceSession(voiceSession);
+  const session = { engine, lang, parts: new Map() };
+  voiceSession = session;
+  showVoiceMemoState('Voice memo', 'Checking on-device speech recognition…');
+  voiceMemo.showModal();
+  try {
+    if (!engine?.available || !('processLocally' in engine.prototype)) {
+      if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder || !window.OfflineAudioContext || !window.Worker) throw new Error();
+      session.useLocalRecorder = true;
+      prepareVoiceRecording(session);
+      return;
+    }
+    const availability = await engine.available({ langs: [lang], processLocally: true });
+    if (!voiceSessionActive(session)) return;
+    if (availability === 'available') prepareVoiceRecording(session);
+    else if (availability === 'downloadable' && engine.install) {
+      showVoiceMemoState('Speech download needed', 'Download the English speech pack to use voice memos on this device.');
+      installVoiceMemo.hidden = false;
+    } else if (availability === 'downloading') {
+      failVoiceMemo(session, 'Speech pack is downloading', 'Try again after the download finishes.');
+    } else throw new Error();
+  } catch {
+    failVoiceMemo(session, 'Voice memo unavailable', 'This browser does not currently support on-device speech recognition. You can still fill in the chat manually.');
+  }
+}
+
+installVoiceMemo.addEventListener('click', async () => {
+  const session = voiceSession;
+  if (!voiceSessionActive(session)) return;
+  showVoiceMemoState('Downloading speech pack…');
+  try {
+    const installed = await session.engine.install({ langs: [session.lang], processLocally: true });
+    if (!voiceSessionActive(session)) return;
+    if (installed) prepareVoiceRecording(session);
+    else failVoiceMemo(session, 'Speech pack unavailable', 'You can still fill in the chat manually.');
+  } catch {
+    failVoiceMemo(session, 'Speech pack unavailable', 'You can still fill in the chat manually.');
+  }
+});
+document.getElementById('record-chat-audio').addEventListener('click', openVoiceMemo);
+document.getElementById('voice-from-progress').addEventListener('click', () => {
+  chatProgressPicker.close();
+  if (!document.getElementById('tab-tracker').classList.contains('active')) switchTab('tab-tracker');
+  void openVoiceMemo();
+});
+voiceMemoCountdown.addEventListener('click', () => startVoiceRecording(voiceSession));
+finishVoiceMemo.addEventListener('click', () => finishVoiceRecording(voiceSession));
+cancelVoiceMemo.addEventListener('click', () => voiceMemo.close());
+voiceMemo.addEventListener('close', () => {
+  if (voiceMemo.open || !voiceSession) return;
+  releaseVoiceSession(voiceSession);
+  voiceSession = null;
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && ['countdown', 'starting', 'recording'].includes(voiceSession?.phase)) failVoiceMemo(voiceSession, 'Recording interrupted');
+});
+
 chatProgressOptions.forEach(choice => {
   choice.addEventListener('click', () => {
     chatProgressSelect.value = choice.dataset.chatProgressChoice;
@@ -1499,24 +2161,6 @@ chatProgressOptions.forEach(choice => {
     document.getElementById('chat-entry-title').focus({ preventScroll: true });
   });
 });
-chatDateTimeTrigger.addEventListener('click', () => {
-  chatDateEditor.value = document.getElementById('chat-date').value;
-  chatTimeEditor.value = document.getElementById('chat-time').value;
-  chatDateTimePicker.showModal();
-});
-document.getElementById('close-chat-date-time-picker').addEventListener('click', () => chatDateTimePicker.close());
-document.getElementById('cancel-chat-date-time').addEventListener('click', () => chatDateTimePicker.close());
-chatDateTimeEditorForm.addEventListener('submit', event => {
-  event.preventDefault();
-  if (!chatDateTimeEditorForm.reportValidity()) return;
-
-  document.getElementById('chat-date').value = chatDateEditor.value;
-  document.getElementById('chat-time').value = chatTimeEditor.value;
-  renderChatDateTime();
-  autofillChatLocation();
-  chatDateTimePicker.close();
-  chatDateTimeTrigger.focus();
-});
 chatDurationTrigger.addEventListener('click', () => {
   const currentIndex = chatLengthOptions.findIndex(([value]) => value === chatDurationSelect.value);
   const next = chatLengthOptions[(currentIndex + 1) % chatLengthOptions.length];
@@ -1526,6 +2170,16 @@ chatDurationTrigger.addEventListener('click', () => {
 document.getElementById('choose-chat-photo').addEventListener('click', () => {
   document.getElementById('chat-photo').click();
 });
+const chatPhotoField = document.getElementById('chat-photo-field');
+const compactChatPhotoLayout = window.matchMedia('(pointer: coarse), (max-width: 480px)');
+function updateChatPhotoLayout() {
+  const target = document.querySelector(compactChatPhotoLayout.matches
+    ? '.chat-entry-name-field'
+    : '.chat-entry-church-row');
+  if (target && chatPhotoField?.parentElement !== target) target.append(chatPhotoField);
+}
+compactChatPhotoLayout.addEventListener('change', updateChatPhotoLayout);
+updateChatPhotoLayout();
 const teamStatsCard = document.getElementById('team-stats-card');
 const statsPanelSlot = document.getElementById('stats-panel-slot');
 const STAY_SIGNED_IN_KEY = 'evangelism_stay_signed_in';
@@ -1650,7 +2304,8 @@ loginForm.addEventListener('submit', async (e) => {
       role: userRecord.role,
       createdAt: userRecord.created_at,
       groupId: userRecord.group_id,
-      groupName: userRecord.groups ? userRecord.groups.name : null
+      groupName: userRecord.groups ? userRecord.groups.name : null,
+      profile: await loadOwnProfileDetails(userRecord.auth_user_id)
     };
 
     if (currentUser.role === 'super_admin') {
@@ -1741,7 +2396,8 @@ async function restoreSavedSession() {
       role: userRecord.role,
       createdAt: userRecord.created_at,
       groupId: userRecord.group_id,
-      groupName: userRecord.groups ? userRecord.groups.name : null
+      groupName: userRecord.groups ? userRecord.groups.name : null,
+      profile: await loadOwnProfileDetails(userRecord.auth_user_id)
     };
 
     if (currentUser.role === 'super_admin') {
@@ -1776,6 +2432,7 @@ async function showDashboard() {
 
   const effectiveGroup = getEffectiveGroupName();
   const team = await loadTeamDataFromSupabase();
+  initializeDashboardTeamFilter();
 
   userDisplayName.textContent = currentUser.name;
   document.getElementById('home-welcome-subtitle').textContent = `Welcome back, ${currentUser.name}`;
@@ -1798,6 +2455,7 @@ async function showDashboard() {
   // Nav Visibility
   navTeamTab.style.display = 'inline-block';
   navAdminTab.style.display = isSuper ? 'inline-block' : 'none';
+  if (navOwnerOperationsTab) navOwnerOperationsTab.hidden = !isSuper;
 
   // Form Visibilities
   document.getElementById('open-event-form-layout').hidden = !isLeader;
@@ -1819,6 +2477,7 @@ async function showDashboard() {
   if (isAdmin) memberRoleSelect.value = 'member';
 
   // Default dates
+  chatLocationEdited = false;
   await refreshChatDateDefault(true);
   autofillChatLocation();
   document.getElementById('heard-gospel-count').value = 1;
@@ -1845,15 +2504,16 @@ async function showDashboard() {
 tabBtns.forEach(btn => {
   btn.addEventListener('click', () => {
     const tabId = btn.getAttribute('data-tab');
+    if (tabId === 'tab-owner-operations' && currentUser?.role !== 'super_admin') return;
     if (tabId === 'tab-tracker') {
-      if (moreMenu) moreMenu.hidden = true;
-      moreMenuToggle?.setAttribute('aria-expanded', 'false');
+      if (moreMenu?.open) moreMenu.close();
       openChatProgressPicker();
       return;
     }
     switchTab(tabId);
-    if (moreMenu) moreMenu.hidden = true;
-    moreMenuToggle?.setAttribute('aria-expanded', 'false');
+    if (tabId === 'tab-whats-new') renderChangeLog();
+    if (tabId === 'tab-owner-operations') renderOwnerOperations();
+    if (moreMenu?.open) moreMenu.close();
     if (tabId === 'tab-team' && currentUser) {
       renderTeam();
     }
@@ -1862,16 +2522,20 @@ tabBtns.forEach(btn => {
 
 moreMenuToggle?.addEventListener('click', event => {
   event.stopPropagation();
-  const open = moreMenu.hidden;
-  moreMenu.hidden = !open;
-  moreMenuToggle.setAttribute('aria-expanded', String(open));
+  if (moreMenu?.open) moreMenu.close();
+  else {
+    moreMenu?.showModal();
+    moreMenuToggle.setAttribute('aria-expanded', 'true');
+  }
 });
 
-document.addEventListener('click', event => {
-  if (moreMenu && !moreMenu.hidden && !event.target.closest('.more-menu, #more-menu-toggle')) {
-    moreMenu.hidden = true;
-    moreMenuToggle?.setAttribute('aria-expanded', 'false');
-  }
+moreMenu?.addEventListener('close', () => moreMenuToggle?.setAttribute('aria-expanded', 'false'));
+moreMenu?.addEventListener('click', event => {
+  if (event.target !== moreMenu) return;
+  const bounds = moreMenu.getBoundingClientRect();
+  const clickedOutside = event.clientX < bounds.left || event.clientX > bounds.right
+    || event.clientY < bounds.top || event.clientY > bounds.bottom;
+  if (clickedOutside) moreMenu.close();
 });
 
 const statsPeriodButton = document.getElementById('stats-period-button');
@@ -1924,6 +2588,7 @@ document.addEventListener('click', (event) => {
 });
 
 function switchTab(tabId) {
+  if (tabId === 'tab-owner-operations' && currentUser?.role !== 'super_admin') return;
   tabBtns.forEach(b => b.classList.remove('active'));
   tabContents.forEach(c => c.classList.remove('active'));
 
@@ -1933,20 +2598,237 @@ function switchTab(tabId) {
   if (activeBtn) activeBtn.classList.add('active');
   if (activeContent) activeContent.classList.add('active');
   window.scrollTo({ top: 0, behavior: 'instant' });
+  if (tabId === 'tab-tracker') autofillChatLocation();
+  else showChurchSuggestions(false);
   if (tabId === 'tab-account') renderAccountTab();
 }
 
+function renderChangeLog() {
+  const container = document.getElementById('update-history');
+  if (!container) return;
+
+  const release = window.TRACKING_APP_CHANGELOG;
+  const releaseDate = parseReleaseDate(release?.releaseDate);
+  const currentDate = releaseDate ? releaseDate.toISOString().slice(0, 10) : '';
+  const entries = [];
+  if (currentDate && release?.version) {
+    (release.changes || []).forEach(change => entries.push([currentDate, change, release.version]));
+  }
+  const history = window.GOWITNESS_UPDATE_HISTORY;
+  (history?.entries || []).forEach(([date, change, version]) => entries.push([
+    date,
+    change,
+    version || history.versions?.[date] || ''
+  ]));
+
+  // A dated release is one section, even if version metadata is reused.
+  const groups = new Map();
+  entries.forEach(([date, change, version]) => {
+    const key = date;
+    const current = groups.get(key) || { date, version, changes: [] };
+    if (!current.version && version) current.version = version;
+    current.changes.push(change);
+    groups.set(key, current);
+  });
+
+  const formatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+  const sortedGroups = [...groups.values()].sort((first, second) => second.date.localeCompare(first.date));
+  container.replaceChildren(...sortedGroups.map(({ date, version, changes }, index) => {
+    const section = document.createElement('details');
+    section.open = index === 0;
+    const summary = document.createElement('summary');
+    summary.append(document.createElement('span'));
+    summary.lastElementChild.className = 'update-summary-label';
+    summary.lastElementChild.textContent = index === 0 ? 'Latest updates' : 'Past updates';
+    if (version) {
+      const versionLabel = document.createElement('span');
+      versionLabel.className = 'update-version';
+      versionLabel.textContent = `v${version} ·`;
+      summary.append(' ', versionLabel);
+    }
+    const dateLabel = document.createElement('time');
+    dateLabel.className = 'update-date';
+    dateLabel.dateTime = date;
+    dateLabel.textContent = formatter.format(new Date(`${date}T12:00:00`));
+    summary.append(' ', dateLabel);
+    const list = document.createElement('ul');
+    changes.forEach(change => {
+      const item = document.createElement('li');
+      item.textContent = change;
+      list.append(item);
+    });
+    section.append(summary, list);
+    return section;
+  }));
+}
+
+let ownerGrowthMetric = 'registrations';
+let ownerCustomRange = [];
+
+function ownerSampleDate(now, daysAgo) {
+  const date = new Date(now);
+  date.setDate(date.getDate() - daysAgo);
+  return formatDateForTimezone(date, getBrowserTimezone());
+}
+
+function renderOwnerOperations() {
+  if (currentUser?.role !== 'super_admin') return;
+  const periodSelect = document.getElementById('owner-period');
+  const now = new Date();
+  const today = ownerSampleDate(now, 0);
+  let from = '';
+  let through = today;
+  if (periodSelect.value === 'custom') [from, through] = ownerCustomRange;
+  else if (periodSelect.value !== 'all') {
+    if (periodSelect.value === 'year') from = `${today.slice(0, 4)}-01-01`;
+    else from = ownerSampleDate(now, Number(periodSelect.value) - 1);
+  }
+  const inRange = date => (!from || date >= from) && date <= through;
+  const users = Array.from({ length: 36 }, (_, index) => ({
+    id: `sample-user-${index}`,
+    registered: ownerSampleDate(now, index * 3 + 2),
+    lastSignIn: ownerSampleDate(now, index)
+  }));
+  const teams = Array.from({ length: 9 }, (_, index) => ({ created: ownerSampleDate(now, index * 10 + 3) }));
+  const chats = Array.from({ length: 128 }, (_, index) => ({
+    id: `sample-chat-${index}`,
+    author: `sample-user-${index % users.length}`,
+    date: ownerSampleDate(now, Math.floor(index * .7)),
+    professions: index % 13 === 0 ? 2 : 0
+  }));
+  const registrations = users.filter(user => inRange(user.registered));
+  const teamsCreated = teams.filter(team => inRange(team.created));
+  const conversations = [...new Map(chats.filter(chat => inRange(chat.date)).map(chat => [chat.id, chat])).values()];
+  const activeUsers = new Set(users.filter(user => inRange(user.lastSignIn)).map(user => user.id));
+  conversations.forEach(chat => activeUsers.add(chat.author));
+  const totals = [
+    ['Registered users', registrations.length],
+    ['Active users', activeUsers.size],
+    ['Teams created', teamsCreated.length],
+    ['Conversations', conversations.length],
+    ['Professions of faith', conversations.reduce((sum, chat) => sum + chat.professions, 0)]
+  ];
+  document.getElementById('owner-totals').replaceChildren(...totals.map(([label, value]) => {
+    const card = document.createElement('div');
+    const term = document.createElement('dt');
+    term.textContent = label;
+    const amount = document.createElement('dd');
+    amount.textContent = value.toLocaleString();
+    card.append(term, amount);
+    return card;
+  }));
+
+  const metricRows = [
+    ['registrations', 'Registrations', registrations.map(user => user.registered)],
+    ['teams', 'Teams created', teamsCreated.map(team => team.created)],
+    ['chats', 'Conversations', conversations.map(chat => chat.date)]
+  ];
+  const metricGroup = document.getElementById('owner-growth-metrics');
+  if (!metricGroup.children.length) {
+    metricRows.forEach(([key, label]) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      button.addEventListener('click', () => {
+        ownerGrowthMetric = key;
+        renderOwnerOperations();
+      });
+      metricGroup.append(button);
+    });
+  }
+  Array.from(metricGroup.children).forEach(button => button.setAttribute('aria-pressed', String(button.textContent === metricRows.find(([key]) => key === ownerGrowthMetric)?.[1])));
+  const selectedDates = metricRows.find(([key]) => key === ownerGrowthMetric)?.[2] || [];
+  const growth = new Map();
+  selectedDates.forEach(date => {
+    const month = date.slice(0, 7);
+    growth.set(month, (growth.get(month) || 0) + 1);
+  });
+  const peak = Math.max(1, ...growth.values());
+  const growthRows = [...growth].sort(([first], [second]) => first.localeCompare(second)).map(([month, count]) => {
+    const row = document.createElement('li');
+    row.className = 'stats-ranked-day owner-growth-row';
+    const label = document.createElement('span');
+    label.textContent = new Intl.DateTimeFormat(undefined, { month: 'short', year: 'numeric' }).format(new Date(`${month}-01T12:00:00`));
+    const track = document.createElement('span');
+    track.className = 'stats-day-track';
+    const bar = document.createElement('span');
+    bar.style.inlineSize = `${100 * count / peak}%`;
+    track.append(bar);
+    const amount = document.createElement('strong');
+    amount.textContent = count.toLocaleString();
+    row.append(label, track, amount);
+    return row;
+  });
+  if (!growthRows.length) {
+    const empty = document.createElement('li');
+    empty.className = 'empty-state';
+    empty.textContent = 'No activity in this date range.';
+    growthRows.push(empty);
+  }
+  document.getElementById('owner-growth').replaceChildren(...growthRows);
+
+  const auditFindings = [
+    [0, 'Team has no administrator', 'Oak Street Outreach'],
+    [2, 'Team has no members', 'Harbor Outreach'],
+    [5, 'Possible duplicate accounts', 'Two accounts need review'],
+    [12, 'Team has one member after 30 days', 'Riverside Outreach']
+  ].filter(([daysAgo]) => inRange(ownerSampleDate(now, daysAgo))).map(([daysAgo, title, detail]) => {
+    const item = document.createElement('li');
+    const heading = document.createElement('strong');
+    heading.textContent = title;
+    const description = document.createElement('small');
+    description.textContent = `${detail} · ${ownerSampleDate(now, daysAgo)}`;
+    item.append(heading, description);
+    return item;
+  });
+  if (!auditFindings.length) {
+    const empty = document.createElement('li');
+    empty.className = 'empty-state';
+    empty.textContent = 'No findings in this date range.';
+    auditFindings.push(empty);
+  }
+  document.getElementById('owner-audit-findings').replaceChildren(...auditFindings);
+  document.getElementById('owner-chat-review-list').replaceChildren();
+  document.getElementById('owner-chat-review-empty').hidden = false;
+}
+
+const ownerPeriodSelect = document.getElementById('owner-period');
+const ownerRangeForm = document.getElementById('owner-custom-range');
+ownerPeriodSelect?.addEventListener('change', () => {
+  ownerRangeForm.hidden = ownerPeriodSelect.value !== 'custom';
+  renderOwnerOperations();
+});
+ownerRangeForm?.addEventListener('submit', event => {
+  event.preventDefault();
+  const from = ownerRangeForm.elements.from.value;
+  const through = ownerRangeForm.elements.through.value;
+  if (from > through) {
+    ownerRangeForm.elements.through.setCustomValidity('Choose an end date on or after the start date.');
+    ownerRangeForm.reportValidity();
+    return;
+  }
+  ownerRangeForm.elements.through.setCustomValidity('');
+  ownerCustomRange = [from, through];
+  renderOwnerOperations();
+});
+ownerRangeForm?.addEventListener('input', () => ownerRangeForm.elements.through.setCustomValidity(''));
+
 const ACCOUNT_REMINDER_OPTIONS = [
-  ['created', 'Created'],
-  ['1d', '1 day before'],
-  ['2h', '2 hours before'],
-  ['30m', '30 min before']
+  ['created', 'Created', 'When the event is created'],
+  ['2h', '2 hrs', '2 hours before'],
+  ['4h', '4 hrs', '4 hours before'],
+  ['1d', '1 day', '1 day before'],
+  ['2d', '2 days', '2 days before'],
+  ['3d', '3 days', '3 days before'],
+  ['7d', '7 days', '7 days before']
 ];
 
 function getSavedAccountReminders() {
   try {
     const raw = JSON.parse(localStorage.getItem('evangelism_account_email_reminders') || 'null');
-    if (Array.isArray(raw)) return new Set(raw);
+    if (Array.isArray(raw)) {
+      return new Set(raw.filter(key => ACCOUNT_REMINDER_OPTIONS.some(([option]) => option === key)));
+    }
   } catch {}
   return new Set(['created', '1d']);
 }
@@ -1955,17 +2837,18 @@ function renderAccountReminderOffsets() {
   const container = document.getElementById('email-offsets');
   if (!container) return;
   const selected = getSavedAccountReminders();
-  container.replaceChildren(...ACCOUNT_REMINDER_OPTIONS.map(([key, label]) => {
+  container.replaceChildren(...ACCOUNT_REMINDER_OPTIONS.map(([key, label, description]) => {
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = label;
+    button.setAttribute('aria-label', description);
     button.setAttribute('aria-pressed', String(selected.has(key)));
     button.addEventListener('click', () => {
       const next = getSavedAccountReminders();
       if (next.has(key)) next.delete(key);
       else next.add(key);
       localStorage.setItem('evangelism_account_email_reminders', JSON.stringify([...next]));
-      renderAccountReminderOffsets();
+      button.setAttribute('aria-pressed', String(next.has(key)));
     });
     return button;
   }));
@@ -1981,9 +2864,26 @@ function renderAccountTab() {
   const teamListEl = document.getElementById('account-team-list');
   const chatsEl = document.getElementById('account-chats');
 
-  if (titleEl) titleEl.textContent = currentUser.name || 'Account';
-  if (usernameEl) usernameEl.textContent = currentUser.email || '—';
-  if (displayNameEl) displayNameEl.textContent = currentUser.name || '—';
+  const profile = currentUser.profile || {};
+  const fullName = [profile.firstName, profile.lastName].filter(Boolean).join(' ') || currentUser.name;
+  if (titleEl) titleEl.textContent = fullName || 'Account';
+  if (usernameEl) usernameEl.textContent = profile.username || '—';
+  if (displayNameEl) displayNameEl.textContent = profile.displayName || fullName || '—';
+  const birthdayRow = document.getElementById('account-birthday-row');
+  const birthdayValue = document.getElementById('account-birthday');
+  const birthdayParts = getProfileBirthdayParts(profile);
+  const birthday = birthdayParts.month && birthdayParts.day
+    ? formatBirthdayLabel(birthdayParts.month, birthdayParts.day)
+    : '';
+  if (birthdayRow) birthdayRow.hidden = !birthday;
+  if (birthdayValue) birthdayValue.textContent = birthday;
+  const accountPhoto = document.getElementById('account-photo');
+  const viewAccountPhoto = document.getElementById('view-account-photo');
+  if (accountPhoto && viewAccountPhoto) {
+    if (profile.photo) accountPhoto.src = profile.photo;
+    else accountPhoto.removeAttribute('src');
+    viewAccountPhoto.hidden = !profile.photo;
+  }
   if (memberSinceEl) {
     memberSinceEl.textContent = currentUser.createdAt
       ? new Date(currentUser.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })
@@ -1992,7 +2892,7 @@ function renderAccountTab() {
   if (summaryEl) {
     const groupLabel = getEffectiveGroupName() || currentUser.groupName || '';
     const roleLabel = currentUser.role ? currentUser.role.replace('_', ' ') : '';
-    summaryEl.textContent = [groupLabel, roleLabel].filter(Boolean).join(' · ');
+    summaryEl.textContent = [profile.city, profile.church, groupLabel, roleLabel].filter(Boolean).join(' · ');
     summaryEl.hidden = !summaryEl.textContent;
   }
 
@@ -2059,12 +2959,249 @@ function renderAccountTab() {
   renderAccountReminderOffsets();
 }
 
+function getProfileBirthdayParts(profile = {}) {
+  let month = Number(profile.birthMonth) || 0;
+  let day = Number(profile.birthDay) || 0;
+  if ((!month || !day) && /^\d{4}-\d{2}-\d{2}$/.test(profile.birthday || '')) {
+    const [, legacyMonth, legacyDay] = profile.birthday.match(/^\d{4}-(\d{2})-(\d{2})$/);
+    month ||= Number(legacyMonth);
+    day ||= Number(legacyDay);
+  }
+  return { month, day };
+}
+
+function formatBirthdayLabel(month, day) {
+  return new Intl.DateTimeFormat(undefined, { month: 'long', day: 'numeric' })
+    .format(new Date(2000, Number(month) - 1, Number(day)));
+}
+
+const birthdayMonthSelect = document.getElementById('birthday-month');
+const birthdayDaysGrid = document.getElementById('birthday-days');
+const birthdayPicker = document.getElementById('birthday-picker');
+for (let month = 1; month <= 12; month += 1) {
+  birthdayMonthSelect?.add(new Option(
+    new Intl.DateTimeFormat(undefined, { month: 'long' }).format(new Date(2000, month - 1, 1)),
+    String(month)
+  ));
+}
+
+function renderProfileBirthday() {
+  const month = Number(document.getElementById('profile-birth-month')?.value);
+  const day = Number(document.getElementById('profile-birth-day')?.value);
+  const label = month && day ? formatBirthdayLabel(month, day) : '';
+  const value = document.getElementById('birthday-value');
+  if (value) {
+    value.textContent = label || 'Optional';
+    value.classList.toggle('field-placeholder', !label);
+  }
+}
+
+function renderBirthdayDays() {
+  if (!birthdayMonthSelect || !birthdayDaysGrid) return;
+  const month = Number(birthdayMonthSelect.value);
+  const selectedMonth = Number(document.getElementById('profile-birth-month')?.value);
+  const selectedDay = Number(document.getElementById('profile-birth-day')?.value);
+  birthdayDaysGrid.replaceChildren();
+  for (let day = 1; day <= new Date(2000, month, 0).getDate(); day += 1) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'calendar-day birthday-day';
+    button.textContent = String(day);
+    button.setAttribute('aria-label', formatBirthdayLabel(month, day));
+    button.setAttribute('aria-pressed', String(selectedMonth === month && selectedDay === day));
+    button.addEventListener('click', () => {
+      document.getElementById('profile-birth-month').value = String(month);
+      document.getElementById('profile-birth-day').value = String(day);
+      renderProfileBirthday();
+      birthdayPicker.close();
+    });
+    birthdayDaysGrid.append(button);
+  }
+}
+
+document.getElementById('edit-birthday')?.addEventListener('click', () => {
+  const month = Number(document.getElementById('profile-birth-month').value);
+  birthdayMonthSelect.value = String(month || new Date().getMonth() + 1);
+  renderBirthdayDays();
+  birthdayPicker.showModal();
+});
+birthdayMonthSelect?.addEventListener('change', renderBirthdayDays);
+document.getElementById('clear-birthday')?.addEventListener('click', () => {
+  document.getElementById('profile-birth-month').value = '';
+  document.getElementById('profile-birth-day').value = '';
+  renderProfileBirthday();
+  birthdayPicker.close();
+});
+document.getElementById('cancel-birthday')?.addEventListener('click', () => birthdayPicker.close());
+
+function openProfileEditor() {
+  if (!currentUser) return;
+  const dialog = document.getElementById('profile-editor');
+  const profile = currentUser.profile || {};
+  const fallbackParts = String(currentUser.name || '').trim().split(/\s+/);
+  document.getElementById('profile-first-name').value = profile.firstName || fallbackParts.shift() || '';
+  document.getElementById('profile-last-name').value = profile.lastName || fallbackParts.join(' ');
+  document.getElementById('profile-display-name').value = profile.displayName || '';
+  document.getElementById('profile-email').value = currentUser.email || '';
+  document.getElementById('profile-city').value = profile.city || '';
+  const churchField = document.getElementById('profile-church');
+  churchField.value = profile.church || '';
+  churchField.removeAttribute('aria-invalid');
+  churchField.removeAttribute('aria-describedby');
+  const { month, day } = getProfileBirthdayParts(profile);
+  document.getElementById('profile-birth-month').value = month ? String(month) : '';
+  document.getElementById('profile-birth-day').value = day ? String(day) : '';
+  renderProfileBirthday();
+  pendingProfilePhoto = profile.photo || '';
+  document.getElementById('profile-form-status').textContent = '';
+  document.getElementById('profile-photo-file').value = '';
+  const preview = document.getElementById('profile-photo-preview');
+  const previewImage = document.getElementById('profile-photo-image');
+  preview.hidden = !profile.photo;
+  if (profile.photo) previewImage.src = profile.photo;
+  dialog?.showModal();
+}
+
+async function createProfilePhotoDataUrl(file) {
+  if (!file || !file.type.startsWith('image/')) throw new Error('Choose an image file.');
+  if (file.size > 10 * 1024 * 1024) throw new Error('Choose an image smaller than 10 MB.');
+  const image = new Image();
+  const source = await new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    image.onload = () => { URL.revokeObjectURL(url); resolve(image); };
+    image.onerror = () => { URL.revokeObjectURL(url); reject(new Error('This image could not be opened.')); };
+    image.src = url;
+  });
+  const scale = Math.min(1, 320 / Math.max(source.naturalWidth, source.naturalHeight));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(source.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(source.naturalHeight * scale));
+  canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+  const dataUrl = canvas.toDataURL('image/webp', .78);
+  if (dataUrl.length > 300_000) throw new Error('Choose a smaller photo.');
+  return dataUrl;
+}
+
+let pendingProfilePhoto = '';
+document.getElementById('cancel-profile')?.addEventListener('click', () => {
+  document.getElementById('profile-editor')?.close();
+});
+document.getElementById('choose-profile-photo')?.addEventListener('click', () => {
+  document.getElementById('profile-photo-file')?.click();
+});
+document.getElementById('profile-photo-file')?.addEventListener('change', async event => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  const status = document.getElementById('profile-form-status');
+  try {
+    const photo = await createProfilePhotoDataUrl(file);
+    pendingProfilePhoto = photo;
+    document.getElementById('profile-photo-image').src = photo;
+    document.getElementById('profile-photo-preview').hidden = false;
+    status.textContent = 'Photo ready. Save your profile to keep it.';
+  } catch (error) {
+    status.textContent = error.message;
+  }
+});
+document.getElementById('profile-photo-preview')?.addEventListener('click', () => {
+  if (!pendingProfilePhoto) return;
+  document.getElementById('profile-photo-large').src = pendingProfilePhoto;
+  document.getElementById('profile-photo-viewer')?.showModal();
+});
+document.getElementById('remove-profile-photo')?.addEventListener('click', () => {
+  pendingProfilePhoto = '';
+  document.getElementById('profile-photo-preview').hidden = true;
+  document.getElementById('profile-photo-file').value = '';
+  document.getElementById('profile-photo-viewer')?.close();
+  document.getElementById('choose-profile-photo')?.focus();
+  document.getElementById('profile-form-status').textContent = 'Photo removed. Save your profile to keep the change.';
+});
+document.getElementById('profile-church').addEventListener('input', event => {
+  if (!event.target.hasAttribute('aria-invalid')) return;
+  event.target.removeAttribute('aria-invalid');
+  event.target.removeAttribute('aria-describedby');
+  document.getElementById('profile-form-status').textContent = '';
+});
+document.getElementById('profile-form')?.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!currentUser) return;
+  const status = document.getElementById('profile-form-status');
+  const saveButton = document.getElementById('save-profile');
+  if (saveButton.disabled) return;
+  const firstName = document.getElementById('profile-first-name').value.trim();
+  const lastName = document.getElementById('profile-last-name').value.trim();
+  const displayName = document.getElementById('profile-display-name').value.trim();
+  if (!/^[A-Za-z]+$/.test(firstName) || (lastName && !/^[A-Za-z]+$/.test(lastName))) {
+    status.textContent = 'Use letters only for first and last name.';
+    return;
+  }
+  if (displayName && !/^[A-Za-z0-9]{1,10}$/.test(displayName)) {
+    status.textContent = 'Display name must be 1–10 letters or numbers.';
+    return;
+  }
+  const capitalizedDisplayName = displayName ? displayName[0].toUpperCase() + displayName.slice(1) : '';
+  const churchField = document.getElementById('profile-church');
+  const church = churchField.value.trim();
+  const profile = {
+    ...(currentUser.profile || {}),
+    firstName,
+    lastName,
+    displayName: capitalizedDisplayName,
+    city: document.getElementById('profile-city').value.trim(),
+    church: church.replace(/[^\p{L}\p{M}\p{N} .·]/gu, '').trim(),
+    birthMonth: document.getElementById('profile-birth-month').value,
+    birthDay: document.getElementById('profile-birth-day').value,
+    ...(pendingProfilePhoto ? { photo: pendingProfilePhoto } : {})
+  };
+  delete profile.birthday;
+  if (!pendingProfilePhoto) delete profile.photo;
+  const fullName = [firstName, lastName].filter(Boolean).join(' ');
+  saveButton.disabled = true;
+  try {
+    const { containsBlockedText } = await import('./text-validation.mjs');
+    if (containsBlockedText(church) || containsBlockedText(profile.church)) {
+      status.textContent = 'Church: Remove the blocked word or phrase.';
+      churchField.setAttribute('aria-invalid', 'true');
+      churchField.setAttribute('aria-describedby', status.id);
+      churchField.focus();
+      return;
+    }
+    status.textContent = 'Saving profile…';
+    const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
+    if (supabase && currentUser.authUserId) {
+      const { error } = await supabase.from('users')
+        .update({ full_name: fullName, profile })
+        .eq('auth_user_id', currentUser.authUserId);
+      if (error) throw error;
+    } else {
+      localStorage.setItem(`evangelism_profile_${currentUser.authUserId || currentUser.email || 'local'}`, JSON.stringify(profile));
+    }
+    currentUser.name = fullName;
+    currentUser.profile = profile;
+    renderAccountTab();
+    status.textContent = 'Profile saved.';
+    document.getElementById('profile-editor').close();
+  } catch (error) {
+    console.warn('Unable to save profile:', error);
+    status.textContent = 'Profile could not be saved. Check the profile migration and try again.';
+  } finally {
+    saveButton.disabled = false;
+  }
+});
+
 (function initAccountTabControls() {
   const helpBtn = document.getElementById('notification-help-button');
   if (helpBtn) {
+    const closeHelp = () => helpBtn.setAttribute('aria-expanded', 'false');
     helpBtn.addEventListener('click', () => {
       const expanded = helpBtn.getAttribute('aria-expanded') === 'true';
       helpBtn.setAttribute('aria-expanded', String(!expanded));
+    });
+    helpBtn.addEventListener('keydown', event => {
+      if (event.key === 'Escape') closeHelp();
+    });
+    document.addEventListener('click', event => {
+      if (!helpBtn.parentElement.contains(event.target)) closeHelp();
     });
   }
 
@@ -2074,6 +3211,7 @@ function renderAccountTab() {
     if (saved !== null) badgeToggle.checked = saved === 'true';
     badgeToggle.addEventListener('change', () => {
       localStorage.setItem('evangelism_upcoming_event_badge', String(badgeToggle.checked));
+      refreshEventCardUrgency();
     });
   }
 
@@ -2082,17 +3220,7 @@ function renderAccountTab() {
     addTeamBtn.addEventListener('click', () => switchTab('tab-team'));
   }
 
-  const editProfileBtn = document.getElementById('edit-profile');
-  if (editProfileBtn) {
-    editProfileBtn.addEventListener('click', () => {
-      if (typeof openEditUserModal === 'function' && currentUser) {
-        openEditUserModal(currentUser.authUserId);
-      } else {
-        const status = document.getElementById('account-status');
-        if (status) status.textContent = 'Profile editing is available from the Team tab.';
-      }
-    });
-  }
+  document.getElementById('edit-profile')?.addEventListener('click', openProfileEditor);
 
   const openFeedbackHandler = () => {
     const feedbackDetails = document.getElementById('account-feedback');
@@ -2103,46 +3231,36 @@ function renderAccountTab() {
   document.getElementById('open-feedback')?.addEventListener('click', openFeedbackHandler);
   document.getElementById('open-account-feedback-inbox')?.addEventListener('click', openFeedbackHandler);
 
+  const personalGoalDialog = document.getElementById('personal-goal-dialog');
   document.getElementById('create-goal')?.addEventListener('click', () => {
-    const slot = document.getElementById('account-personal-goal-slot');
-    slot?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const savedGoal = JSON.parse(localStorage.getItem(`tracking-personal-goal-${currentUser?.authUserId || currentUser?.email || 'local'}`) || 'null');
+    document.getElementById('personal-goal-target').value = savedGoal?.target || '';
+    document.getElementById('personal-goal-status').textContent = '';
+    personalGoalDialog?.showModal();
   });
+  document.getElementById('cancel-personal-goal')?.addEventListener('click', () => personalGoalDialog?.close());
 
-  const applyPrototypeTheme = (theme) => {
-    const useSource = theme === 'source';
-    if (useSource) {
-      document.documentElement.dataset.theme = 'source';
-    } else {
-      delete document.documentElement.dataset.theme;
-    }
-    localStorage.setItem('evangelism_theme', useSource ? 'source' : 'prototype');
-
+  const applyAppearance = (theme) => {
+    const isDark = theme === 'dark' || theme === 'prototype';
+    document.documentElement.dataset.theme = isDark ? 'dark' : 'source';
+    localStorage.setItem('evangelism_theme', isDark ? 'dark' : 'light');
     const cycleBtn = document.getElementById('cycle-appearance');
     if (cycleBtn) {
-      const label = useSource ? 'Switch to Prototype theme' : 'Switch to Source theme';
-      cycleBtn.querySelector('use')?.setAttribute('href', useSource ? '#moon-icon' : '#sun-icon');
+      const label = isDark ? 'Switch to light mode' : 'Switch to dark mode';
+      cycleBtn.querySelector('use')?.setAttribute('href', isDark ? '#sun-icon' : '#moon-icon');
       cycleBtn.setAttribute('aria-label', label);
       cycleBtn.title = label;
     }
-
-    const themeDesc = document.getElementById('account-theme-description');
-    if (themeDesc) {
-      themeDesc.textContent = useSource ? 'Current theme: Source (Light)' : 'Current theme: Prototype (Dark)';
-    }
-    const themeToggle = document.getElementById('account-theme-toggle');
-    if (themeToggle) {
-      themeToggle.textContent = useSource ? 'Switch to Prototype theme' : 'Switch to Source theme';
-    }
   };
 
-  applyPrototypeTheme(localStorage.getItem('evangelism_theme') || 'source');
+  const savedTheme = localStorage.getItem('evangelism_theme');
+  applyAppearance(savedTheme === 'prototype' || savedTheme === 'dark' ? 'dark' : 'light');
 
   const toggleTheme = () => {
-    const isSource = document.documentElement.dataset.theme === 'source';
-    applyPrototypeTheme(isSource ? 'prototype' : 'source');
+    const isDark = document.documentElement.dataset.theme === 'dark';
+    applyAppearance(isDark ? 'light' : 'dark');
   };
   document.getElementById('cycle-appearance')?.addEventListener('click', toggleTheme);
-  document.getElementById('account-theme-toggle')?.addEventListener('click', toggleTheme);
 })();
 
 function updateChatProgressTrigger() {
@@ -2170,7 +3288,7 @@ function renderChatDateTime() {
   const date = document.getElementById('chat-date').value;
   const time = document.getElementById('chat-time').value;
   const dateLabel = date
-    ? new Date(`${date}T12:00:00`).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
+    ? new Date(`${date}T12:00:00`).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })
     : 'Choose date';
   const timeLabel = formatChatTime(time) || 'Choose time';
   document.getElementById('chat-date-value').textContent = dateLabel;
@@ -2187,18 +3305,11 @@ function renderChatDuration() {
 
 function openChatProgressPicker() {
   chatProgressOptions.forEach(choice => {
-    choice.setAttribute('aria-pressed', String(choice.dataset.chatProgressChoice === chatProgressSelect.value));
+    // Match the backup: opening the picker does not imply that "No progress"
+    // was deliberately selected. The current value remains in the form field.
+    choice.setAttribute('aria-pressed', 'false');
   });
   if (!chatProgressPicker.open) chatProgressPicker.showModal();
-}
-
-function getEventNameForDate(date) {
-  if (!date) return '';
-
-  const matchingEvent = getStoredArray('evangelism_events').find(event => (
-    event.datetime && formatDateForTimezone(new Date(event.datetime), event.timezone || getBrowserTimezone()) === date
-  ));
-  return matchingEvent ? matchingEvent.title || '' : '';
 }
 
 async function refreshChatDateDefault(force = false) {
@@ -2207,6 +3318,7 @@ async function refreshChatDateDefault(force = false) {
   if (!dateInput || !timeInput) return;
 
   const timezone = await getEffectiveGroupTimezone();
+  chatDateDefaultTimezone = timezone;
   const now = new Date();
   const parts = getTimezoneDateParts(now, timezone);
   const today = `${parts.year}-${parts.month}-${parts.day}`;
@@ -2223,18 +3335,116 @@ async function refreshChatDateDefault(force = false) {
   renderChatDateTime();
 }
 
-function autofillChatLocation(isEdit = false) {
-  const dateInput = document.getElementById(isEdit ? 'edit-chat-date' : 'chat-date');
-  const locationInput = document.getElementById(isEdit ? 'edit-chat-location' : 'chat-location');
-  if (!dateInput || !locationInput) return;
+const newChatLocationInput = document.getElementById('chat-location');
+let chatLocationEdited = false;
+const chatChurchInput = document.getElementById('chat-church');
+const chatChurchHeading = document.getElementById('chat-church-heading');
+const chatChurchOptions = document.getElementById('chat-church-options');
+const chatChurchRow = chatChurchOptions.parentElement;
+const chatPointerCanHover = window.matchMedia('(hover: hover) and (pointer: fine)');
 
-  const eventName = getEventNameForDate(dateInput.value);
-  if (eventName) locationInput.value = eventName;
+function showChurchSuggestions(show) {
+  chatChurchOptions.hidden = !show;
+  chatChurchHeading.setAttribute('aria-expanded', String(show));
 }
 
-let chatLocationSuggestions = [];
-let chatLocationSuggestionsGroup = '';
-let chatLocationSuggestionsPromise = null;
+chatChurchHeading.addEventListener('click', () => showChurchSuggestions(chatChurchOptions.hidden));
+for (const type of ['focus', 'click']) {
+  chatChurchInput.addEventListener(type, () => {
+    if (chatPointerCanHover.matches) showChurchSuggestions(true);
+  });
+}
+chatChurchOptions.addEventListener('click', event => {
+  const option = event.target.closest('button');
+  if (!option) return;
+  chatChurchInput.value = option.textContent;
+  chatChurchHeading.focus({ preventScroll: true });
+  showChurchSuggestions(false);
+});
+chatChurchRow.addEventListener('focusout', event => {
+  if (event.relatedTarget && !chatChurchRow.contains(event.relatedTarget)) showChurchSuggestions(false);
+});
+chatChurchRow.addEventListener('keydown', event => {
+  if (event.key === 'ArrowDown' && [chatChurchHeading, chatChurchInput].includes(event.target)) {
+    event.preventDefault();
+    showChurchSuggestions(true);
+    chatChurchOptions.querySelector('button')?.focus();
+  } else if (event.key === 'Escape' && !chatChurchOptions.hidden) {
+    event.preventDefault();
+    showChurchSuggestions(false);
+    if (chatChurchOptions.contains(event.target)) chatChurchHeading.focus();
+  }
+});
+document.addEventListener('click', event => {
+  if (!chatChurchRow.contains(event.target)) showChurchSuggestions(false);
+});
+
+function recentChatLocations(logs, group, user, timezone, now = Date.now()) {
+  if (!group) return [];
+  const userKeys = user && new Set([user.authUserId, user.name, user.fullName].filter(Boolean).map(normalizeChatParticipant));
+  return logs.flatMap(log => {
+    const location = log.location?.trim();
+    if (!location || log.groupName !== group) return [];
+    const people = [log.authorId || log.authorName, ...(log.evangelists || [])];
+    if (userKeys && !people.some(person => userKeys.has(normalizeChatParticipant(person)))) return [];
+    const created = Date.parse(log.createdAt);
+    // A late entry with no recorded time cannot qualify for the 12-hour default.
+    const sameDayAsEntry = Number.isFinite(created)
+      && (!log.date || log.date === formatDateForTimezone(new Date(created), timezone));
+    const hasLogTime = /^\d{4}-\d{2}-\d{2}$/.test(log.date || '')
+      && /^\d{2}:\d{2}/.test(log.chatTime || '');
+    const recorded = hasLogTime
+      ? Date.parse(localDateTimeToUTC(log.date + 'T' + log.chatTime, timezone))
+      : sameDayAsEntry ? created : Number.NaN;
+    if (recorded > now) return [];
+    return [{ location, recorded, order: Number.isFinite(recorded) ? recorded : Date.parse(log.date + 'T00:00Z') || 0 }];
+  }).sort((first, second) => second.order - first.order);
+}
+
+function eventLocationForChat(events, { group, userId, date, time, timezone }) {
+  if (!group || !userId || !date) return '';
+  const chatTime = Date.parse(localDateTimeToUTC(date + 'T' + (time || '00:00'), timezone));
+  const eligibleEvents = events.filter(event => {
+    if (event.groupName !== group || event.previewOnly || eventIsCanceled(event)
+      || event.rsvps?.[userId] !== 'going') return false;
+    const start = new Date(event.datetime);
+    if (!event.datetime || !Number.isFinite(start.getTime())) return false;
+    const firstDay = formatDateForTimezone(start, event.timezone || timezone);
+    const finalDay = event.endDate || event.end_date || firstDay;
+    return firstDay <= date && date <= finalDay;
+  });
+  const distance = event => {
+    const start = new Date(event.datetime);
+    return formatDateForTimezone(start, event.timezone || timezone) === date
+      ? Math.abs(start.getTime() - chatTime) : Infinity;
+  };
+  eligibleEvents.sort((first, second) => distance(first) - distance(second)
+    || Date.parse(first.datetime) - Date.parse(second.datetime));
+  const event = eligibleEvents[0];
+  const meetingPlace = event?.location?.trim() || event?.address?.trim();
+  return meetingPlace ? displayEventLocation(meetingPlace) : event?.title?.trim() || '';
+}
+
+function autofillChatLocation() {
+  if (chatLocationEdited || !currentUser) return;
+  const group = getEffectiveGroupName();
+  const timezone = chatDateDefaultTimezone || getBrowserTimezone();
+  const eventLocation = eventLocationForChat(getStoredArray('evangelism_events'), {
+    group, timezone, userId: currentUser.authUserId,
+    date: document.getElementById('chat-date').value,
+    time: document.getElementById('chat-time').value
+  });
+  if (eventLocation) {
+    newChatLocationInput.value = eventLocation;
+    return;
+  }
+  const now = Date.now();
+  const cutoff = now - 12 * 60 * 60 * 1000;
+  const previous = recentChatLocations(getStoredArray('evangelism_logs'), group, currentUser, timezone, now)
+    .find(entry => entry.recorded > cutoff);
+  const nextLocation = previous?.location || '';
+  if (newChatLocationInput.value !== nextLocation) newChatLocationInput.value = nextLocation;
+}
 
 function closeChatLocationSuggestions(input) {
   const list = document.getElementById(input.dataset.suggestions);
@@ -2247,20 +3457,24 @@ function closeChatLocationSuggestions(input) {
   input.dataset.activeIndex = '-1';
 }
 
-function showChatLocationSuggestions(input) {
+function showChatLocationSuggestions(input, search = '') {
   const list = document.getElementById(input.dataset.suggestions);
-  if (!list) return;
+  if (!list || !currentUser) return;
 
-  const query = input.value.trim().toLowerCase();
-  if (!query) {
-    closeChatLocationSuggestions(input);
-    return;
+  const logs = getStoredArray('evangelism_logs');
+  const group = getEffectiveGroupName();
+  const timezone = chatDateDefaultTimezone || getBrowserTimezone();
+  const query = search.trim().toLocaleLowerCase();
+  const seen = new Set();
+  const matches = [];
+  const user = input === newChatLocationInput ? currentUser : null;
+  for (const { location } of recentChatLocations(logs, group, user, timezone)) {
+    const key = location.toLocaleLowerCase();
+    if (!key.includes(query) || seen.has(key)) continue;
+    seen.add(key);
+    matches.push(location);
+    if (matches.length === 5) break;
   }
-
-  const matches = chatLocationSuggestions
-    .filter(location => location.toLowerCase().includes(query))
-    .slice(0, 8);
-
   const options = matches.map((location, index) => {
     const option = document.createElement('button');
     option.type = 'button';
@@ -2268,92 +3482,38 @@ function showChatLocationSuggestions(input) {
     option.id = `${list.id}-option-${index}`;
     option.setAttribute('role', 'option');
     option.setAttribute('aria-selected', 'false');
-    option.dataset.location = location;
+    option.tabIndex = -1;
     option.textContent = location;
     return option;
   });
   list.replaceChildren(...options);
-
-  const hasMatches = matches.length > 0;
-  list.hidden = !hasMatches;
-  list.classList.toggle('is-open', hasMatches);
-  input.setAttribute('aria-expanded', String(hasMatches));
+  if (!options.length) {
+    closeChatLocationSuggestions(input);
+    return;
+  }
+  list.hidden = false;
+  input.setAttribute('aria-expanded', 'true');
   input.removeAttribute('aria-activedescendant');
   input.dataset.activeIndex = '-1';
 }
 
-function renderChatLocationSuggestions(logs) {
-  const locations = new Map();
-  logs.forEach(log => {
-    const location = String(log.location || '').trim();
-    const key = location.toLowerCase();
-    if (location && !locations.has(key)) locations.set(key, location);
-  });
-
-  chatLocationSuggestions = Array.from(locations.values())
-    .sort((first, second) => first.localeCompare(second));
-  document.querySelectorAll('.chat-location-input').forEach(input => {
-    const list = document.getElementById(input.dataset.suggestions);
-    if (document.activeElement === input && list && !list.hidden) {
-      showChatLocationSuggestions(input);
-    }
-  });
-}
-
-async function refreshChatLocationSuggestions() {
-  if (!currentUser) return;
-  const targetGroup = getEffectiveGroupName();
-  if (!targetGroup) return;
-  if (chatLocationSuggestionsPromise && chatLocationSuggestionsGroup === targetGroup) {
-    return chatLocationSuggestionsPromise;
-  }
-
-  chatLocationSuggestionsGroup = targetGroup;
-  const cachedLogs = getStoredArray('evangelism_logs')
-    .filter(log => log.groupName === targetGroup);
-  renderChatLocationSuggestions(cachedLogs);
-
-  chatLocationSuggestionsPromise = (async () => {
-    try {
-      const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
-      if (!supabase) return;
-
-      const groupId = await getEffectiveGroupIdAsync();
-      const { data, error } = await supabase
-        .from('chat_logs')
-        .select('location')
-        .eq('group_id', groupId);
-      if (error) throw new Error(error.message);
-      if (getEffectiveGroupName() !== targetGroup) return;
-
-      const combinedLocations = [
-        ...cachedLogs.map(log => log.location),
-        ...(data || []).map(log => log.location)
-      ].map(location => ({ location }));
-      renderChatLocationSuggestions(combinedLocations);
-    } catch (error) {
-      console.warn('Unable to refresh chat location suggestions:', error);
-    } finally {
-      if (chatLocationSuggestionsGroup === targetGroup) {
-        chatLocationSuggestionsPromise = null;
-      }
-    }
-  })();
-
-  return chatLocationSuggestionsPromise;
+function chooseChatLocation(input, option) {
+  input.value = option.textContent;
+  if (input === newChatLocationInput) chatLocationEdited = true;
+  input.focus({ preventScroll: true });
+  closeChatLocationSuggestions(input);
 }
 
 document.addEventListener('input', event => {
   const input = event.target.closest('.chat-location-input');
-  if (input) {
-    showChatLocationSuggestions(input);
-    if (!chatLocationSuggestions.length) refreshChatLocationSuggestions();
-  }
+  if (!input) return;
+  if (input === newChatLocationInput) chatLocationEdited = true;
+  showChatLocationSuggestions(input, input.value);
 });
 
 document.addEventListener('focusin', event => {
   const input = event.target.closest('.chat-location-input');
-  if (input) refreshChatLocationSuggestions();
+  if (input) showChatLocationSuggestions(input);
 });
 
 document.addEventListener('keydown', event => {
@@ -2362,17 +3522,22 @@ document.addEventListener('keydown', event => {
 
   const list = document.getElementById(input.dataset.suggestions);
   if (!list) return;
-  const options = Array.from(list.querySelectorAll('.location-suggestion'));
-
   if (event.key === 'Escape') {
-    closeChatLocationSuggestions(input);
+    if (!list.hidden) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeChatLocationSuggestions(input);
+    }
   } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if (list.hidden) showChatLocationSuggestions(input);
+    const options = Array.from(list.querySelectorAll('.location-suggestion'));
     if (!options.length) return;
 
     event.preventDefault();
     const previousIndex = Number(input.dataset.activeIndex || -1);
     const direction = event.key === 'ArrowDown' ? 1 : -1;
-    const nextIndex = (previousIndex + direction + options.length) % options.length;
+    const nextIndex = previousIndex < 0 ? (direction > 0 ? 0 : options.length - 1)
+      : (previousIndex + direction + options.length) % options.length;
     input.dataset.activeIndex = String(nextIndex);
     options.forEach((option, index) => {
       const isActive = index === nextIndex;
@@ -2383,12 +3548,21 @@ document.addEventListener('keydown', event => {
     options[nextIndex].scrollIntoView({ block: 'nearest' });
   } else if (event.key === 'Enter' && !list.hidden) {
     const activeIndex = Number(input.dataset.activeIndex || -1);
-    if (activeIndex >= 0 && options[activeIndex]) {
+    const option = list.children[activeIndex];
+    if (option) {
       event.preventDefault();
-      input.value = options[activeIndex].dataset.location;
-      closeChatLocationSuggestions(input);
+      chooseChatLocation(input, option);
     }
   }
+});
+
+document.addEventListener('pointerdown', event => {
+  if (event.target.closest('.location-autocomplete .location-suggestion')) event.preventDefault();
+});
+
+document.addEventListener('focusout', event => {
+  const input = event.target.closest('.chat-location-input');
+  if (input && !input.closest('.location-autocomplete').contains(event.relatedTarget)) closeChatLocationSuggestions(input);
 });
 
 document.addEventListener('click', event => {
@@ -2396,21 +3570,29 @@ document.addEventListener('click', event => {
   if (suggestion) {
     const wrapper = suggestion.closest('.location-autocomplete');
     const input = wrapper && wrapper.querySelector('.chat-location-input');
-    if (input) {
-      input.value = suggestion.dataset.location;
-      input.focus();
-      closeChatLocationSuggestions(input);
-    }
+    if (input) chooseChatLocation(input, suggestion);
     return;
   }
 
+  if (event.target === newChatLocationInput) {
+    if (!chatLocationEdited && newChatLocationInput.value) newChatLocationInput.select();
+    showChatLocationSuggestions(newChatLocationInput);
+  }
   if (!event.target.closest('.location-autocomplete')) {
     document.querySelectorAll('.chat-location-input').forEach(closeChatLocationSuggestions);
   }
 });
 
 document.getElementById('chat-date').addEventListener('change', () => autofillChatLocation());
-document.getElementById('edit-chat-date').addEventListener('change', () => autofillChatLocation(true));
+document.getElementById('edit-chat-date').addEventListener('change', event => {
+  const date = event.target.value;
+  if (!date) return;
+  const matchingEvent = getStoredArray('evangelism_events').find(item => (
+    item.groupName === getEffectiveGroupName() && !eventIsCanceled(item) && item.datetime
+    && formatDateForTimezone(new Date(item.datetime), item.timezone || getBrowserTimezone()) === date
+  ));
+  if (matchingEvent?.title) document.getElementById('edit-chat-location').value = matchingEvent.title;
+});
 document.getElementById('show-additional-evangelists').addEventListener('click', () => {
   const input = document.getElementById('additional-evangelists');
   toggleAdditionalEvangelists(false, input.style.display === 'none');
@@ -2421,7 +3603,7 @@ document.getElementById('show-edit-additional-evangelists').addEventListener('cl
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && currentUser) refreshChatDateDefault();
+  if (!document.hidden && currentUser) void refreshChatDateDefault().then(autofillChatLocation);
 });
 
 // --- EVANGELIST CHECKBOXES ---
@@ -2457,6 +3639,16 @@ function renderEvangelistCheckboxes(container = document.getElementById('evangel
   });
 
   if (addButton) container.appendChild(addButton);
+  if (container.id === 'evangelists-checkbox-group') {
+    const toggle = document.getElementById('toggle-evangelists');
+    const selectedWitnesses = [...container.querySelectorAll('input[type="checkbox"]:checked')]
+      .filter(checkbox => checkbox.value !== currentUser?.authUserId).length;
+    if (toggle) {
+      const label = selectedWitnesses ? `Add witnesses, ${selectedWitnesses} selected` : 'Add witnesses';
+      toggle.setAttribute('aria-label', label);
+      toggle.title = label;
+    }
+  }
 }
 
 // --- LOG CREATION & RENDER ---
@@ -2494,6 +3686,7 @@ document.addEventListener('click', (event) => {
 
 document.getElementById('tracker-form').addEventListener('submit', async (e) => {
   e.preventDefault();
+  const saveAndContinue = e.submitter?.value === 'another';
 
   await refreshChatDateDefault();
 
@@ -2579,9 +3772,8 @@ document.getElementById('tracker-form').addEventListener('submit', async (e) => 
   const logs = JSON.parse(localStorage.getItem('evangelism_logs') || '[]');
   logs.unshift(newLog);
   localStorage.setItem('evangelism_logs', JSON.stringify(logs));
-  renderChatLocationSuggestions(logs.filter(log => log.groupName === targetGroup));
-
   document.getElementById('tracker-form').reset();
+  chatLocationEdited = false;
   updateChatProgressTrigger();
   await refreshChatDateDefault(true);
   renderChatDuration();
@@ -2594,15 +3786,224 @@ document.getElementById('tracker-form').addEventListener('submit', async (e) => 
   document.getElementById('clear-chat-photo').style.display = 'none';
   syncLogCounters(false);
   renderEvangelistCheckboxes();
+  const witnessPicker = document.getElementById('chat-entry-participants');
+  const witnessToggle = document.getElementById('toggle-evangelists');
+  if (witnessPicker && witnessToggle) {
+    witnessPicker.hidden = true;
+    witnessToggle.setAttribute('aria-expanded', 'false');
+    witnessToggle.setAttribute('aria-label', 'Add witnesses');
+    witnessToggle.title = 'Add witnesses';
+  }
   await renderLogs();
   await renderWitnessesToday();
+  if (saveAndContinue) {
+    switchTab('tab-tracker');
+    document.getElementById('person-name').focus({ preventScroll: true });
+  } else {
+    switchTab('tab-home');
+  }
 });
+
+document.getElementById('toggle-evangelists')?.addEventListener('click', event => {
+  const button = event.currentTarget;
+  const roster = document.getElementById('chat-entry-participants');
+  const checkboxes = document.getElementById('evangelists-checkbox-group');
+  if (!roster || !checkboxes) return;
+  roster.hidden = !roster.hidden;
+  button.setAttribute('aria-expanded', String(!roster.hidden));
+  if (!roster.hidden) {
+    checkboxes.querySelector('input[type="checkbox"]')?.focus({ preventScroll: true });
+  } else {
+    button.focus({ preventScroll: true });
+  }
+});
+
+document.getElementById('evangelists-checkbox-group')?.addEventListener('change', event => {
+  if (!event.target.matches('input[type="checkbox"]')) return;
+  const total = [...document.querySelectorAll('#evangelists-checkbox-group input[type="checkbox"]:checked')]
+    .filter(checkbox => checkbox.value !== currentUser?.authUserId).length;
+  const button = document.getElementById('toggle-evangelists');
+  if (button) {
+    const label = total ? `Add witnesses, ${total} selected` : 'Add witnesses';
+    button.setAttribute('aria-label', label);
+    button.title = label;
+  }
+});
+
+document.getElementById('cancel-new-chat')?.addEventListener('click', () => switchTab('tab-home'));
+
+let dashboardChatExtra = 0;
+let dashboardChatSourceLogs = [];
+function renderDashboardTodaysChats(logs) {
+  const list = document.getElementById('dashboard-today-chat-list');
+  const count = document.getElementById('dashboard-today-chat-count');
+  const earlierList = document.getElementById('dashboard-earlier-chat-list');
+  const moreButton = document.getElementById('dashboard-chat-more');
+  const fewerButton = document.getElementById('dashboard-chat-fewer');
+  if (!list || !count || !earlierList || !moreButton || !fewerButton || !currentUser) return;
+  dashboardChatSourceLogs = Array.isArray(logs) ? logs : [];
+
+  const userIds = new Set([currentUser.authUserId].filter(Boolean).map(value => String(value).trim().toLowerCase()));
+  const userNames = new Set([currentUser.name, currentUser.fullName]
+    .filter(Boolean).map(value => String(value).trim().toLowerCase()));
+  const todayKey = formatDateForTimezone(new Date(), getBrowserTimezone());
+  const uniqueChats = new Map();
+
+  (logs || []).forEach(log => {
+    const dateKey = String(log.date || '').slice(0, 10);
+    if (dateKey > todayKey || !isDashboardTeamVisible(log.groupName)) return;
+
+    const submittedByUser = userIds.has(String(log.authorId || '').trim().toLowerCase())
+      || userNames.has(String(log.authorName || '').trim().toLowerCase());
+    const listedAsWitness = (log.evangelists || []).some(participant => {
+      const value = String(participant || '').trim().toLowerCase();
+      return userIds.has(value) || userNames.has(getEvangelistName(participant).trim().toLowerCase());
+    });
+    if (!submittedByUser && !listedAsWitness) return;
+
+    const id = String(log.id || '');
+    if (id && !uniqueChats.has(id)) uniqueChats.set(id, log);
+  });
+
+  const allChats = Array.from(uniqueChats.values()).sort(compareLogs);
+  const todayChats = allChats.filter(log => String(log.date || '').slice(0, 10) === todayKey);
+  const earlierChats = allChats.filter(log => String(log.date || '').slice(0, 10) < todayKey);
+  count.textContent = `(${todayChats.length})`;
+  list.replaceChildren();
+  earlierList.replaceChildren();
+
+  if (!todayChats.length) {
+    const empty = document.createElement('p');
+    empty.className = 'empty-state';
+    empty.textContent = 'No chats logged today.';
+    list.append(empty);
+  }
+
+  const createChatRow = log => {
+    const row = document.createElement('article');
+    row.className = 'dashboard-today-chat';
+
+    const heading = document.createElement('h4');
+    heading.className = 'dashboard-today-chat-name';
+    heading.textContent = log.name || 'Conversation';
+    row.append(heading);
+
+    const details = [formatChatTime(log.chatTime), log.location, chatLengthLabels.get(log.chatDuration)]
+      .filter(Boolean).join(' · ');
+    if (details) {
+      const meta = document.createElement('p');
+      meta.className = 'dashboard-today-chat-meta';
+      meta.textContent = details;
+      row.append(meta);
+    }
+
+    const progress = document.createElement('p');
+    progress.className = 'dashboard-today-chat-progress';
+    progress.textContent = `${getProgressSymbol(log.progress)} ${getProgressLabel(log.progress)}`;
+    row.append(progress);
+
+    if (log.notes) {
+      const notes = document.createElement('p');
+      notes.className = 'dashboard-today-chat-notes';
+      notes.textContent = log.notes;
+      row.append(notes);
+    }
+    return row;
+  };
+
+  const visibleLimit = 6 + dashboardChatExtra;
+  todayChats.slice(0, visibleLimit).forEach(log => list.append(createChatRow(log)));
+  const earlierLimit = Math.max(0, visibleLimit - Math.max(todayChats.length, 6));
+  earlierChats.slice(0, earlierLimit).forEach(log => earlierList.append(createChatRow(log)));
+
+  const moreAvailable = Math.max(0, todayChats.length - 6) + earlierChats.length;
+  moreButton.disabled = dashboardChatExtra >= moreAvailable;
+  fewerButton.hidden = dashboardChatExtra === 0;
+}
+
+document.getElementById('dashboard-chat-more')?.addEventListener('click', () => {
+  dashboardChatExtra += 6;
+  renderDashboardTodaysChats(dashboardChatSourceLogs);
+});
+document.getElementById('dashboard-chat-fewer')?.addEventListener('click', () => {
+  dashboardChatExtra = 0;
+  renderDashboardTodaysChats(dashboardChatSourceLogs);
+  document.getElementById('dashboard-chat-more')?.focus({ preventScroll: true });
+});
+
+function renderDashboardRecentTotals(logs) {
+  const personalList = document.getElementById('recent-chat-totals');
+  const teamList = document.getElementById('home-team-totals');
+  if (!personalList || !teamList || !currentUser) return;
+
+  const todayKey = formatDateForTimezone(new Date(), getBrowserTimezone());
+  const dateFromOffset = offset => {
+    const date = new Date(`${todayKey}T12:00:00`);
+    date.setDate(date.getDate() + offset);
+    return formatDateForTimezone(date, getBrowserTimezone());
+  };
+  const windows = [14, 60].map(days => ({ days, firstDay: dateFromOffset(1 - days) }));
+  const userIds = new Set([currentUser.authUserId].filter(Boolean).map(value => String(value).trim().toLowerCase()));
+  const userNames = new Set([currentUser.name, currentUser.fullName, currentUser.email]
+    .filter(Boolean).map(value => String(value).trim().toLowerCase()));
+  const visibleLogs = (logs || []).filter(log => isDashboardTeamVisible(log.groupName));
+  const keyFor = log => String(log.id || `${log.date}|${log.authorId}|${log.name}|${log.chatTime}`);
+  const belongsToUser = log => userIds.has(String(log.authorId || '').trim().toLowerCase())
+    || userNames.has(String(log.authorName || '').trim().toLowerCase())
+    || (log.evangelists || []).some(participant => userIds.has(String(participant || '').trim().toLowerCase())
+      || userNames.has(getEvangelistName(participant).trim().toLowerCase()));
+  const durationMinutes = new Map([
+    ['under-10m', 10], ['10-20m', 20], ['about-30m', 30], ['about-45m', 45],
+    ['about-1h', 60], ['about-1-5h', 90], ['90m-plus', 90]
+  ]);
+  const timeLabel = chats => {
+    if (!chats.length) return 'Time not recorded';
+    const estimates = chats.map(chat => durationMinutes.get(chat.chatDuration));
+    if (estimates.some(value => value === undefined)) return 'Time not recorded';
+    const minutes = estimates.reduce((sum, value) => sum + value, 0);
+    const hours = Math.floor(minutes / 60);
+    const remainder = minutes % 60;
+    return [hours ? `${hours} ${hours === 1 ? 'hour' : 'hours'}` : '', remainder ? `${remainder} min` : '']
+      .filter(Boolean).join(' ');
+  };
+  const line = (subject, chats, days) => {
+    const item = document.createElement('li');
+    const count = chats.length;
+    const countText = `${count} ${count === 1 ? 'chat' : 'chats'}`;
+    const strong = document.createElement('strong');
+    strong.textContent = countText;
+    const time = document.createElement('span');
+    time.className = 'activity-minutes';
+    time.textContent = timeLabel(chats);
+    item.append(`${subject} · `, strong, ` / ${days}d · `, time);
+    return item;
+  };
+  const selectedLogs = (firstDay, predicate = () => true) => {
+    const unique = new Map();
+    visibleLogs.forEach(log => {
+      const day = String(log.date || '').slice(0, 10);
+      if (day < firstDay || day > todayKey || !predicate(log)) return;
+      unique.set(keyFor(log), log);
+    });
+    return Array.from(unique.values());
+  };
+
+  personalList.replaceChildren(...windows.map(({ days, firstDay }) =>
+    line('You', selectedLogs(firstDay, belongsToUser), days)));
+
+  const teams = [...new Set((dashboardAvailableTeams.length
+    ? dashboardAvailableTeams
+    : loadLocalGroupsFromStorage().map(group => group.name))
+    .filter(name => name && isDashboardTeamVisible(name)))];
+  teamList.setAttribute('aria-label', 'Recent team chats');
+  teamList.replaceChildren(...teams.flatMap(teamName => windows.map(({ days, firstDay }) =>
+    line(teamName, selectedLogs(firstDay, log => log.groupName === teamName), days))));
+}
 
 async function renderLogs(useCachedLogs = false) {
   if (!ensureUserSession()) return;
 
   const teamLogDisclosure = document.getElementById('team-log-disclosure');
-  if (!teamLogDisclosure.open) return;
 
   const renderVersion = ++logRenderVersion;
   const logList = document.getElementById('log-list');
@@ -2612,6 +4013,16 @@ async function renderLogs(useCachedLogs = false) {
   const logs = useCachedLogs
     ? getStoredArray('evangelism_logs')
     : await loadChatLogsFromSupabase();
+  if (renderVersion === logRenderVersion) {
+    autofillChatLocation();
+    renderChatCalendar(logs);
+    const locationField = document.activeElement;
+    if (locationField?.matches('.chat-location-input[aria-expanded="true"]')) {
+      showChatLocationSuggestions(locationField, locationField === newChatLocationInput && !chatLocationEdited ? '' : locationField.value);
+    }
+  }
+  renderDashboardTodaysChats(logs);
+  renderDashboardRecentTotals(logs);
   if (renderVersion !== logRenderVersion || !teamLogDisclosure.open) return;
 
   logList.innerHTML = '';
@@ -2631,7 +4042,6 @@ async function renderLogs(useCachedLogs = false) {
     return true;
   });
 
-  renderChatLocationSuggestions(relevantLogs);
   updateLogFilterOptions(relevantLogs);
   if (!useCachedLogs) await renderTeamStats(logs);
 
@@ -3078,16 +4488,575 @@ window.deleteLog = async function(logId) {
 };
 
 // --- CALENDAR MANAGEMENT ---
-function getMapsUrl(location) {
-  const query = encodeURIComponent(location.trim());
-  const userAgent = navigator.userAgent || '';
-  const isApplePlatform = /iPhone|iPad|iPod|Macintosh/i.test(userAgent)
-    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const eventForm = document.getElementById('event-form');
+const eventEditor = document.getElementById('event-picker');
+const eventDatePicker = document.getElementById('event-date-picker');
+const eventDeletion = document.getElementById('event-deletion');
+const eventCalendarExport = document.getElementById('event-calendar-export');
+const eventDirections = document.getElementById('event-directions');
+let eventDraft = null;
+let eventSchedule = null;
+let eventCalendarDownloadUrl = '';
 
-  return isApplePlatform
-    ? `https://maps.apple.com/?q=${query}`
-    : `https://www.google.com/maps/search/?api=1&query=${query}`;
+function eventSvg(icon) {
+  return `<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#${icon}"/></svg>`;
 }
+
+function eventIsCanceled(event) {
+  return /^Canceled\b/i.test(event.status || '');
+}
+
+function eventDateKey(year, month, day) {
+  return [year, String(month).padStart(2, '0'), String(day).padStart(2, '0')].join('-');
+}
+
+function eventDayOffset(key, offset) {
+  const [year, month, day] = key.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, day + offset)).toISOString().slice(0, 10);
+}
+
+function eventPlainDate(key, options = { month: 'short', day: 'numeric', year: 'numeric' }) {
+  return new Date(key + 'T12:00').toLocaleDateString(undefined, options);
+}
+
+function renderScheduleDays(container, month, { start, end = '', today }) {
+  const fragment = document.createDocumentFragment();
+  for (let index = 0; index < month.getDay(); index += 1) fragment.append(document.createElement('span'));
+  const year = month.getFullYear();
+  const monthNumber = month.getMonth() + 1;
+  for (let day = 1; day <= new Date(year, monthNumber, 0).getDate(); day += 1) {
+    const key = eventDateKey(year, monthNumber, day);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'calendar-day';
+    button.textContent = String(day);
+    button.dataset.date = key;
+    button.setAttribute('aria-label', eventPlainDate(key, { dateStyle: 'full' }));
+    button.setAttribute('aria-pressed', String(key === start || key === end));
+    if (key === today) button.setAttribute('aria-current', 'date');
+    if (end && key > start && key < end) button.classList.add('event-date-in-range');
+    fragment.append(button);
+  }
+  container.replaceChildren(fragment);
+}
+
+// Chat dates are local wall-clock values. Keep a separate draft until Done.
+const chatDateMonthButton = document.getElementById('chat-date-month');
+const chatDateDays = document.getElementById('chat-date-days');
+const chatDateHour = document.getElementById('chat-date-hour');
+const chatDateMinute = document.getElementById('chat-date-minute');
+const chatDatePeriod = document.getElementById('chat-date-period');
+const chatOriginalTime = document.getElementById('chat-date-original-time');
+let chatSchedule;
+
+for (let hour = 1; hour <= 12; hour += 1) chatDateHour.add(new Option(hour, hour));
+
+function bindChatTimeMenu(select) {
+  const label = select.getAttribute('aria-label');
+  const menu = document.createElement('div');
+  menu.className = 'chat-time-menu';
+  const trigger = document.createElement('button');
+  trigger.className = 'btn outline';
+  trigger.type = 'button';
+  const options = document.createElement('div');
+  options.className = 'chat-time-options';
+  options.id = select.id + '-options';
+  options.setAttribute('role', 'group');
+  options.setAttribute('aria-label', 'Choose ' + label.toLowerCase());
+  trigger.setAttribute('aria-controls', options.id);
+  menu.append(trigger, options);
+  select.after(menu);
+
+  function close() {
+    options.hidden = true;
+    trigger.setAttribute('aria-expanded', 'false');
+  }
+  function update(value) {
+    trigger.textContent = value;
+    trigger.setAttribute('aria-label', label + ': ' + value);
+    for (const option of options.children) option.setAttribute('aria-pressed', String(option.value === value));
+  }
+  options.replaceChildren(...Array.from(select.options, ({ value, text }) => {
+    const option = document.createElement('button');
+    option.type = 'button';
+    option.value = value;
+    option.textContent = text;
+    option.addEventListener('click', () => {
+      select.value = option.value;
+      select.dispatchEvent(new Event('change'));
+      close();
+      trigger.focus({ preventScroll: true });
+    });
+    return option;
+  }));
+  close();
+  trigger.addEventListener('click', () => {
+    if (!options.hidden) {
+      close();
+      return;
+    }
+    options.hidden = false;
+    trigger.setAttribute('aria-expanded', 'true');
+    (options.querySelector('[aria-pressed="true"]') || options.firstElementChild).focus();
+  });
+  menu.addEventListener('focusout', event => {
+    if (!menu.contains(event.relatedTarget)) close();
+  });
+  menu.addEventListener('keydown', event => {
+    if (options.hidden || event.key !== 'Escape') return;
+    event.preventDefault();
+    close();
+    trigger.focus({ preventScroll: true });
+  });
+  chatDateTimePicker.addEventListener('click', event => {
+    if (!menu.contains(event.target)) close();
+  });
+  chatDateTimePicker.addEventListener('close', close);
+  return update;
+}
+
+const updateChatHourMenu = bindChatTimeMenu(chatDateHour);
+const updateChatMinuteMenu = bindChatTimeMenu(chatDateMinute);
+
+function renderChatScheduleMonth() {
+  const { month, start } = chatSchedule;
+  chatDateMonthButton.textContent = month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  chatDateMonthButton.setAttribute('aria-label', chatDateMonthButton.textContent + ', return to today');
+  renderScheduleDays(chatDateDays, month, { start, today: formatDateForTimezone(new Date(), getBrowserTimezone()) });
+}
+
+function setChatSchedulePeriod(period) {
+  chatDatePeriod.value = period;
+  chatDatePeriod.textContent = period;
+  chatDatePeriod.setAttribute('aria-label', period + '. Switch to ' + (period === 'AM' ? 'PM' : 'AM'));
+}
+
+function updateChatScheduleTime() {
+  if (!chatDateMinute.value) chatDateMinute.value = String(Math.floor(Number(chatSchedule.originalMinute) / 15) * 15).padStart(2, '0');
+  chatOriginalTime.hidden = true;
+  updateChatHourMenu(chatDateHour.value);
+  updateChatMinuteMenu(chatDateMinute.value);
+}
+
+chatDateTimeTrigger.addEventListener('click', () => {
+  const now = new Date();
+  const start = document.getElementById('chat-date').value || formatDateForTimezone(now, getBrowserTimezone());
+  const time = document.getElementById('chat-time').value
+    || [now.getHours(), Math.floor(now.getMinutes() / 15) * 15].map(value => String(value).padStart(2, '0')).join(':');
+  const [hour, minute] = time.split(':');
+  const [year, month] = start.split('-').map(Number);
+  chatSchedule = { start, month: new Date(year, month - 1, 1), originalMinute: minute };
+  chatDateHour.value = String(Number(hour) % 12 || 12);
+  chatDateMinute.value = minute;
+  chatOriginalTime.hidden = Boolean(chatDateMinute.value);
+  chatOriginalTime.textContent = chatOriginalTime.hidden ? '' : 'Original time: ' + formatChatTime(time);
+  setChatSchedulePeriod(Number(hour) < 12 ? 'AM' : 'PM');
+  updateChatHourMenu(chatDateHour.value);
+  updateChatMinuteMenu(minute);
+  renderChatScheduleMonth();
+  chatDateTimePicker.showModal();
+});
+
+for (const [id, offset] of [['chat-date-previous', -1], ['chat-date-next', 1]]) {
+  document.getElementById(id).addEventListener('click', () => {
+    const { month } = chatSchedule;
+    chatSchedule.month = new Date(month.getFullYear(), month.getMonth() + offset, 1);
+    renderChatScheduleMonth();
+  });
+}
+chatDateMonthButton.addEventListener('click', () => {
+  const today = new Date();
+  chatSchedule.start = formatDateForTimezone(today, getBrowserTimezone());
+  chatSchedule.month = new Date(today.getFullYear(), today.getMonth(), 1);
+  renderChatScheduleMonth();
+});
+chatDateDays.addEventListener('click', event => {
+  const day = event.target.closest('[data-date]');
+  if (!day) return;
+  chatSchedule.start = day.dataset.date;
+  chatDateDays.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
+  day.setAttribute('aria-pressed', 'true');
+});
+chatDateHour.addEventListener('change', updateChatScheduleTime);
+chatDateMinute.addEventListener('change', updateChatScheduleTime);
+chatDatePeriod.addEventListener('click', () => {
+  setChatSchedulePeriod(chatDatePeriod.value === 'AM' ? 'PM' : 'AM');
+  updateChatScheduleTime();
+});
+document.getElementById('cancel-chat-date-time').addEventListener('click', () => chatDateTimePicker.close());
+chatDateTimeEditorForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const hour = Number(chatDateHour.value) % 12 + (chatDatePeriod.value === 'PM' ? 12 : 0);
+  document.getElementById('chat-date').value = chatSchedule.start;
+  document.getElementById('chat-time').value = String(hour).padStart(2, '0') + ':' + (chatDateMinute.value || chatSchedule.originalMinute);
+  renderChatDateTime();
+  autofillChatLocation();
+  chatDateTimePicker.close();
+});
+
+function eventStatusIcon(status) {
+  return status === 'Tentative' ? 'tentative-event-icon' : 'circle-check-icon';
+}
+
+function renderEventDraftSchedule() {
+  const { start, endDate, status } = eventForm.elements;
+  const [day, time] = start.value.split('T');
+  const date = endDate.value && endDate.value !== day
+    ? eventPlainDate(day, { weekday: 'short' }) + ', ' + formatEventRange(day, endDate.value)
+    : eventPlainDate(day);
+  document.getElementById('event-date-time-value').textContent = date + ' · ' + formatChatTime(time);
+  const statusButton = document.getElementById('cycle-event-status');
+  statusButton.innerHTML = eventSvg(eventStatusIcon(status.value));
+  statusButton.title = status.value + ' · click to change';
+  statusButton.setAttribute('aria-label', 'Status: ' + status.value + '. Activate to change');
+}
+
+function formatEventRange(start, end) {
+  const options = { month: 'short', day: 'numeric' };
+  if (start.slice(0, 4) !== end.slice(0, 4)) options.year = 'numeric';
+  return new Intl.DateTimeFormat(undefined, options)
+    .formatRange(new Date(start + 'T12:00'), new Date(end + 'T12:00'));
+}
+
+function resizeEventTextArea(field) {
+  field.style.height = 'auto';
+  field.style.height = field.scrollHeight + 2 * field.clientTop + 'px';
+}
+
+async function openEventEditor(event = null, fieldName = 'title') {
+  if (!currentUser || eventEditor.open || !['super_admin', 'director', 'admin'].includes(currentUser.role)) return;
+  const group = getEffectiveGroupName();
+  const userId = currentUser.authUserId;
+  if (event && (event.previewOnly || eventIsCanceled(event) || event.groupName !== group)) return;
+  const timezone = event?.timezone || currentEventCalendarTimezone();
+  const tomorrow = eventDayOffset(formatDateForTimezone(new Date(), timezone), 1);
+  eventDraft = { event, group, userId, timezone, id: event?.id || (crypto.randomUUID?.() ?? String(Date.now())) };
+  eventForm.reset();
+  for (const field of ['title', 'location', 'address', 'description', 'instructions']) {
+    eventForm.elements[field].value = event?.[field] || '';
+  }
+  eventForm.elements.start.value = event ? utcToTimezoneDateTimeInput(event.datetime, timezone) : tomorrow + 'T10:00';
+  eventForm.elements.endDate.value = event?.endDate || event?.end_date || '';
+  eventForm.elements.status.value = event?.status === 'Tentative' ? 'Tentative' : 'Confirmed';
+  const heading = document.getElementById('event-form-title');
+  heading.textContent = event ? 'Edit event' : 'Create an event';
+  heading.classList.toggle('sr-only', Boolean(event));
+  document.getElementById('open-event-deletion').hidden = !event;
+  document.getElementById('create-event-label').hidden = Boolean(event);
+  document.getElementById('save-event-icon').toggleAttribute('hidden', !event);
+  const submit = document.getElementById('submit-event');
+  submit.title = event ? 'Save changes' : 'Create event';
+  submit.setAttribute('aria-label', submit.title);
+  const audience = document.getElementById('event-audience-trigger');
+  audience.title = 'Invited teams: ' + group;
+  audience.setAttribute('aria-label', audience.title);
+  document.getElementById('event-audience-team-name').textContent = group;
+  clearEventFormErrors();
+  renderEventDraftSchedule();
+  eventEditor.showModal();
+  eventForm.querySelectorAll('textarea').forEach(resizeEventTextArea);
+  eventForm.elements[fieldName]?.focus();
+}
+
+function clearEventFormErrors() {
+  eventForm.querySelector('.field-errors').replaceChildren();
+  eventForm.querySelectorAll('[aria-invalid="true"]').forEach(field => {
+    field.removeAttribute('aria-invalid');
+    field.removeAttribute('aria-describedby');
+  });
+  document.getElementById('event-form-status').textContent = '';
+}
+
+function addEventFieldError(field, message) {
+  const error = document.createElement('li');
+  error.id = field.id + '-error';
+  error.textContent = message;
+  eventForm.querySelector('.field-errors').append(error);
+  field.setAttribute('aria-invalid', 'true');
+  field.setAttribute('aria-describedby', error.id);
+}
+
+function eventDraftIsCurrent(draft) {
+  return draft === eventDraft && eventEditor.open && draft.userId === currentUser?.authUserId
+    && draft.group === getEffectiveGroupName();
+}
+
+async function saveEventRecord(event, { original = null } = {}) {
+  const client = window.getSupabaseClient?.();
+  if (client) {
+    const groupId = await getEffectiveGroupIdAsync();
+    if (event.groupName !== getEffectiveGroupName()) throw new Error('The active group changed.');
+    const record = {
+      title: event.title, event_datetime: event.datetime, event_timezone: event.timezone,
+      end_date: event.endDate || null, status: event.status, location: event.location,
+      address: event.address, description: event.description, instructions: event.instructions,
+      updated_at: new Date().toISOString()
+    };
+    const write = values => original
+      ? client.from('events').update(values).eq('id', event.id).eq('group_id', groupId)
+        .eq('status', original.status).select('id').single()
+      : client.from('events').insert({ ...values, id: event.id, group_id: groupId });
+    let { error } = await write(record);
+    if (error && /address|instructions|end_date/i.test(error.message || '')) {
+      eventDetailsSchemaAvailable = false;
+      const { address, instructions, end_date, ...legacy } = record;
+      ({ error } = await write(legacy));
+    }
+    // If a response was lost, a retry with the same draft ID may already exist.
+    if (!original && error?.code === '23505') {
+      const existing = await client.from('events').select('id').eq('id', event.id).eq('group_id', groupId).maybeSingle();
+      if (!existing.error && existing.data) error = null;
+    }
+    if (error) throw error;
+  }
+  const events = getStoredArray('evangelism_events');
+  const saved = events.findIndex(item => item.id === event.id);
+  if (saved < 0) events.push(event);
+  else events[saved] = { ...event, rsvps: events[saved].rsvps };
+  localStorage.setItem('evangelism_events', JSON.stringify(events));
+}
+
+document.getElementById('open-event-form-layout').addEventListener('click', () => void openEventEditor());
+document.getElementById('cancel-event-form').addEventListener('click', () => eventEditor.close());
+document.getElementById('cycle-event-status').addEventListener('click', () => {
+  const status = eventForm.elements.status;
+  status.value = status.value === 'Confirmed' ? 'Tentative' : 'Confirmed';
+  renderEventDraftSchedule();
+});
+document.getElementById('event-audience-trigger').addEventListener('click', () => document.getElementById('event-audience').showModal());
+eventForm.addEventListener('input', ({ target }) => {
+  if (target.matches('textarea')) resizeEventTextArea(target);
+  const error = target.getAttribute('aria-describedby');
+  if (target.getAttribute('aria-invalid') !== 'true' || !error) return;
+  document.getElementById(error)?.remove();
+  target.removeAttribute('aria-invalid');
+  target.removeAttribute('aria-describedby');
+});
+eventForm.addEventListener('submit', async e => {
+  e.preventDefault();
+  const draft = eventDraft;
+  if (!draft || !eventDraftIsCurrent(draft) || eventEditor.dataset.busy) return;
+  const fields = eventForm.elements;
+  const submit = document.getElementById('submit-event');
+  const status = document.getElementById('event-form-status');
+  const schedule = document.getElementById('edit-event-date-time');
+  clearEventFormErrors();
+  eventEditor.dataset.busy = 'true';
+  submit.disabled = true;
+  document.getElementById('cancel-event-form').disabled = true;
+  try {
+    const { containsBlockedText } = await import('./text-validation.mjs');
+    if (!eventDraftIsCurrent(draft)) return;
+    const text = {};
+    for (const name of ['title', 'location', 'address', 'description', 'instructions']) {
+      const field = fields[name];
+      const raw = field.value.trim();
+      const allowed = name === 'title' ? /[^\p{L}\p{M}\p{N} ·]/gu
+        : name === 'address' || name === 'location' ? /[^\p{L}\p{M}\p{N} .·,+-]/gu
+        : /[^\p{L}\p{M}\p{N} .·\n]/gu;
+      text[name] = raw.replace(allowed, '').trim();
+      if (name === 'title' && !text[name]) addEventFieldError(field, 'Enter an event name.');
+      else if (containsBlockedText(raw) || containsBlockedText(text[name])) {
+        const label = name[0].toUpperCase() + name.slice(1);
+        addEventFieldError(field, label + ': Remove the blocked word or phrase.');
+      }
+    }
+    const start = fields.start.value;
+    const endDate = fields.endDate.value;
+    const datetime = start ? localDateTimeToUTC(start, draft.timezone) : '';
+    if (!datetime || (!draft.event && new Date(datetime).getTime() <= Date.now())) {
+      addEventFieldError(schedule, 'Choose a future date and time for the outing.');
+    } else if (endDate && endDate < start.slice(0, 10)) {
+      addEventFieldError(schedule, 'Choose a final date on or after the start date.');
+    }
+    const invalidField = eventForm.querySelector('[aria-invalid="true"]');
+    if (invalidField) {
+      invalidField.focus();
+      return;
+    }
+    status.textContent = 'Saving event…';
+    const event = {
+      ...(draft.event || {}), ...text, id: draft.id, groupName: draft.group,
+      organizer: draft.event ? draft.event.organizer : currentUser.name,
+      datetime, endDate, timezone: draft.timezone, status: fields.status.value,
+      rsvps: draft.event?.rsvps || {}
+    };
+    await saveEventRecord(event, { original: draft.event });
+    eventEditor.close();
+    renderSavedEventCalendar();
+    void renderCalendar();
+  } catch (error) {
+    console.warn('Unable to save the event:', error);
+    status.textContent = 'Could not save the event. Check your connection and try again.';
+  } finally {
+    delete eventEditor.dataset.busy;
+    submit.disabled = false;
+    document.getElementById('cancel-event-form').disabled = false;
+  }
+});
+
+// All date edits are drafts until Done is pressed, including a selected range.
+function renderEventSchedulePicker() {
+  const { month, start, end } = eventSchedule;
+  document.getElementById('event-date-month').textContent = month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  const days = document.getElementById('event-date-days');
+  renderScheduleDays(days, month, { start, end, today: formatDateForTimezone(new Date(), eventDraft.timezone) });
+}
+
+function setEventScheduleMonth(key) {
+  const [year, month] = key.split('-').map(Number);
+  eventSchedule.month = new Date(year, month - 1, 1);
+  renderEventSchedulePicker();
+}
+
+const eventHourInput = document.getElementById('event-hour');
+const eventMinuteInput = document.getElementById('event-minute');
+const eventPeriodButton = document.getElementById('event-period');
+for (let hour = 1; hour <= 12; hour += 1) eventHourInput.add(new Option(hour, hour));
+function setEventSchedulePeriod(period) {
+  eventPeriodButton.textContent = period;
+  eventPeriodButton.setAttribute('aria-label', period + '. Change time period');
+}
+document.getElementById('edit-event-date-time').addEventListener('click', () => {
+  const [start, time] = eventForm.elements.start.value.split('T');
+  const [hour, minute] = time.split(':').map(Number);
+  eventSchedule = { start, end: eventForm.elements.endDate.value, choosingEnd: false };
+  eventHourInput.value = String(hour % 12 || 12);
+  eventMinuteInput.replaceChildren(...[...new Set([0, 15, 30, 45, minute])].sort((a, b) => a - b)
+    .map(value => new Option(String(value).padStart(2, '0'), value)));
+  eventMinuteInput.value = String(minute);
+  setEventSchedulePeriod(hour < 12 ? 'AM' : 'PM');
+  setEventScheduleMonth(start);
+  eventDatePicker.showModal();
+});
+for (const [id, offset] of [['event-date-previous', -1], ['event-date-next', 1]]) {
+  document.getElementById(id).addEventListener('click', () => {
+    const { month } = eventSchedule;
+    eventSchedule.month = new Date(month.getFullYear(), month.getMonth() + offset, 1);
+    renderEventSchedulePicker();
+  });
+}
+document.getElementById('event-date-month').addEventListener('click', () => setEventScheduleMonth(eventSchedule.start));
+document.getElementById('event-date-days').addEventListener('click', e => {
+  const day = e.target.closest('[data-date]')?.dataset.date;
+  if (!day) return;
+  if (eventSchedule.choosingEnd && day > eventSchedule.start) {
+    eventSchedule.end = day;
+    eventSchedule.choosingEnd = false;
+  } else {
+    eventSchedule.start = day;
+    eventSchedule.end = '';
+    eventSchedule.choosingEnd = true;
+  }
+  renderEventSchedulePicker();
+  document.querySelector(`#event-date-days [data-date="${day}"]`)?.focus({ preventScroll: true });
+});
+eventPeriodButton.addEventListener('click', () => setEventSchedulePeriod(eventPeriodButton.textContent === 'AM' ? 'PM' : 'AM'));
+document.getElementById('cancel-event-date').addEventListener('click', () => eventDatePicker.close());
+document.getElementById('event-date-form').addEventListener('submit', e => {
+  e.preventDefault();
+  const hour = Number(eventHourInput.value) % 12 + (eventPeriodButton.textContent === 'PM' ? 12 : 0);
+  const time = [hour, eventMinuteInput.value].map(value => String(value).padStart(2, '0')).join(':');
+  eventForm.elements.start.value = eventSchedule.start + 'T' + time;
+  eventForm.elements.endDate.value = eventSchedule.end;
+  const trigger = document.getElementById('edit-event-date-time');
+  document.getElementById(trigger.getAttribute('aria-describedby'))?.remove();
+  trigger.removeAttribute('aria-invalid');
+  trigger.removeAttribute('aria-describedby');
+  renderEventDraftSchedule();
+  eventDatePicker.close();
+});
+
+// Keep the native dialog open while a write is pending.
+for (const dialog of [eventEditor, eventDeletion]) {
+  dialog.addEventListener('cancel', e => {
+    if (dialog.dataset.busy) e.preventDefault();
+  });
+}
+
+document.getElementById('open-event-deletion').addEventListener('click', () => {
+  const event = eventDraft?.event;
+  if (!event || eventEditor.dataset.busy) return;
+  document.getElementById('event-deletion-description').textContent = `Cancel “${event.title}”? Owner Operations can restore it for four weeks after its final day. Logged chats stay in the log.`;
+  document.getElementById('event-deletion-form').reset();
+  document.getElementById('event-deletion-status').textContent = '';
+  document.querySelector('#event-deletion-form button[type="submit"]').disabled = true;
+  eventDeletion.showModal();
+});
+document.getElementById('keep-event').addEventListener('click', () => eventDeletion.close());
+document.getElementById('event-deletion-confirmation').addEventListener('input', e => {
+  document.querySelector('#event-deletion-form button[type="submit"]').disabled = e.target.value.trim().toLowerCase() !== 'cancel';
+});
+document.getElementById('event-deletion-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const draft = eventDraft;
+  if (!draft?.event || !eventDraftIsCurrent(draft) || eventDeletion.dataset.busy
+    || document.getElementById('event-deletion-confirmation').value.trim().toLowerCase() !== 'cancel') return;
+  const event = draft.event;
+  const status = document.getElementById('event-deletion-status');
+  const submit = e.currentTarget.querySelector('button[type="submit"]');
+  const keep = document.getElementById('keep-event');
+  eventDeletion.dataset.busy = 'true';
+  submit.disabled = keep.disabled = true;
+  try {
+    const canceled = event.status === 'Tentative' ? 'Canceled (Tentative)' : 'Canceled';
+    await saveEventRecord({ ...event, status: canceled }, { original: event });
+    eventDeletion.close();
+    eventEditor.close();
+    renderSavedEventCalendar();
+    void renderCalendar();
+  } catch (error) {
+    console.warn('Unable to cancel the event:', error);
+    status.textContent = 'Could not cancel the event. Check your connection and try again.';
+  } finally {
+    delete eventDeletion.dataset.busy;
+    submit.disabled = keep.disabled = false;
+  }
+});
+
+function renderCanceledEvents() {
+  const list = document.getElementById('owner-canceled-events-list');
+  if (!list || currentUser?.role !== 'super_admin') return;
+  const canceled = getStoredArray('evangelism_events').filter(event => event.groupName === getEffectiveGroupName() && eventIsCanceled(event));
+  list.replaceChildren();
+  for (const event of canceled) {
+    const timezone = event.timezone || currentEventCalendarTimezone();
+    const lastDay = event.endDate || formatDateForTimezone(new Date(event.datetime), timezone);
+    const deadline = eventDayOffset(lastDay, 29);
+    if (new Date(localDateTimeToUTC(deadline + 'T00:00', timezone)).getTime() <= Date.now()) continue;
+    const item = document.createElement('li');
+    const restore = document.createElement('button');
+    restore.type = 'button';
+    restore.className = 'btn outline';
+    restore.textContent = 'Restore';
+    restore.setAttribute('aria-label', 'Restore ' + event.title);
+    item.append(event.title, ' ', restore);
+    list.append(item);
+    restore.addEventListener('click', async () => {
+      restore.disabled = true;
+      const status = document.getElementById('owner-canceled-events-status');
+      try {
+        await saveEventRecord({ ...event, status: event.status === 'Canceled (Tentative)' ? 'Tentative' : 'Confirmed' }, { original: event });
+        status.textContent = 'Event restored.';
+        renderSavedEventCalendar();
+        void renderCalendar();
+        renderCanceledEvents();
+      } catch (error) {
+        console.warn('Unable to restore the event:', error);
+        status.textContent = 'Could not restore the event. Try again.';
+        restore.disabled = false;
+      }
+    });
+  }
+  if (!list.childElementCount) {
+    const empty = document.createElement('li');
+    empty.textContent = 'No canceled events available to restore for this group.';
+    list.append(empty);
+  }
+}
+document.getElementById('owner-canceled-events').addEventListener('toggle', e => {
+  if (e.currentTarget.open) renderCanceledEvents();
+});
 
 function displayEventLocation(location) {
   const coordinates = /^([+-]?\d{1,3}(?:\.\d+)?)\s*,\s*([+-]?\d{1,3}(?:\.\d+)?)$/.exec(location.trim());
@@ -3099,132 +5068,275 @@ function displayEventLocation(location) {
   return `${degrees(latitude, 'N', 'S')}, ${degrees(longitude, 'E', 'W')}`;
 }
 
-async function copyEventLocation(location, button) {
-  if (!location) return;
+async function copyEventLocation(value, button, label = 'Location') {
+  if (!value.trim()) return;
+  const status = button.closest('dialog')?.querySelector('[role="status"]') || document.getElementById('event-copy-status');
   try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(location);
-    } else {
-      const temporaryField = document.createElement('textarea');
-      temporaryField.value = location;
-      temporaryField.setAttribute('readonly', '');
-      temporaryField.style.position = 'fixed';
-      temporaryField.style.opacity = '0';
-      document.body.appendChild(temporaryField);
-      temporaryField.select();
-      const copied = document.execCommand('copy');
-      temporaryField.remove();
-      if (!copied) throw new Error('Clipboard copy was not available.');
-    }
-    button.title = 'Location copied';
-    button.setAttribute('aria-label', 'Location copied');
-    window.setTimeout(() => {
-      button.title = 'Copy full location';
-      button.setAttribute('aria-label', 'Copy full location');
-    }, 1600);
-  } catch (error) {
-    console.warn('Unable to copy event location:', error);
+    await navigator.clipboard.writeText(value);
+    status.textContent = label + ' copied.';
+  } catch {
+    status.textContent = 'Could not copy the ' + label.toLowerCase() + '.';
   }
+  const message = status.textContent;
+  setTimeout(() => {
+    if (status.textContent === message) status.textContent = '';
+  }, 2000);
 }
 
-document.getElementById('event-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-
-  const targetGroup = getEffectiveGroupName();
-  const eventId = String(Date.now());
-  const rawDatetime = document.getElementById('event-date').value;
-  const eventTimezone = await getEffectiveGroupTimezone();
-
-  if (!rawDatetime) {
-    alert('Please pick a date and time for the event.');
-    return;
-  }
-
-  const newEvent = {
-    id: eventId,
-    groupName: targetGroup,
-    title: document.getElementById('event-title').value,
-    datetime: localDateTimeToUTC(rawDatetime, eventTimezone),
-    timezone: eventTimezone,
-    status: document.getElementById('event-status').value,
-    location: document.getElementById('event-location').value.trim(),
-    description: document.getElementById('event-description').value,
-    rsvps: {}
-  };
-
-  const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
-  if (supabase) {
-    try {
-      const groupId = await getEffectiveGroupIdAsync();
-
-      const eventDatetimeUTC = localDateTimeToUTC(rawDatetime, eventTimezone);
-
-      const { error: insertError } = await supabase
-        .from('events')
-        .insert([{
-          id: eventId,
-          group_id: groupId,
-          title: newEvent.title,
-          event_datetime: eventDatetimeUTC,
-          event_timezone: eventTimezone,
-          status: newEvent.status,
-          location: newEvent.location,
-          description: newEvent.description
-        }]);
-
-      if (insertError) {
-        console.warn('Supabase event insert failed:', insertError.message);
-        alert('Could not save event: ' + insertError.message);
-        return;
-      } else {
-        console.log('Event saved to Supabase:', eventId);
-        // Keep the local datetime string in localStorage so the
-        // datetime-local inputs can round-trip correctly.
-      }
-    } catch (err) {
-      console.warn('Supabase error during event insert:', err.message);
-      alert('Could not save event: ' + err.message);
-      return;
-    }
-  }
-
-  const events = JSON.parse(localStorage.getItem('evangelism_events') || '[]');
-  events.push(newEvent);
-  localStorage.setItem('evangelism_events', JSON.stringify(events));
-
-  document.getElementById('event-form').reset();
-  document.getElementById('add-event-modal').classList.remove('active');
-  await renderCalendar();
+document.getElementById('copy-event-location').addEventListener('click', e => {
+  const { location, address } = eventForm.elements;
+  void copyEventLocation([location.value.trim(), address.value.trim()].filter(Boolean).join('\n'), e.currentTarget);
 });
+document.getElementById('copy-event-address').addEventListener('click', e => {
+  void copyEventLocation(eventForm.elements.address.value, e.currentTarget, 'Address');
+});
+
+// Suggestions only use past events from the current group.
+for (const fieldName of ['title', 'location', 'address']) {
+  const field = eventForm.elements[fieldName];
+  const suggestions = document.getElementById('event-' + fieldName + '-options');
+  const update = () => {
+    const value = field.value.trim().toLowerCase();
+    const group = eventDraft?.group;
+    const recent = getStoredArray('evangelism_events').filter(event => event.groupName === group && !eventIsCanceled(event)
+      && new Date(event.datetime).getTime() < Date.now()).sort((a, b) => new Date(b.datetime) - new Date(a.datetime));
+    const choices = [...new Set(recent.map(event => event[fieldName]).filter(Boolean))];
+    suggestions.replaceChildren(...choices.filter(choice => choice.toLowerCase().includes(value)
+      && choice.toLowerCase() !== value).slice(0, 5).map(choice => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = choice;
+      button.addEventListener('click', () => {
+        field.value = choice;
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        field.focus();
+        suggestions.hidden = true;
+      });
+      return button;
+    }));
+    suggestions.hidden = !suggestions.childElementCount;
+  };
+  field.addEventListener('input', update);
+  field.addEventListener('focus', () => {
+    if (field.value) update();
+  });
+  field.parentElement.parentElement.addEventListener('focusout', e => {
+    if (e.relatedTarget !== field && !suggestions.contains(e.relatedTarget)) suggestions.hidden = true;
+  });
+  suggestions.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    field.focus();
+    suggestions.hidden = true;
+  });
+  field.addEventListener('keydown', e => {
+    if (suggestions.hidden) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      suggestions.hidden = true;
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      suggestions.querySelector('button')?.focus();
+    }
+  });
+}
+
+function openEventDirections(location) {
+  const coordinate = displayEventLocation(location) !== location;
+  const query = encodeURIComponent(location);
+  const choices = [
+    ['Apple Maps', 'https://maps.apple.com/directions?mode=driving&start=0&destination=' + query],
+    ['Google Maps', 'https://www.google.com/maps/dir/?api=1&dir_action=navigate&destination=' + query],
+    ['Waze', 'https://www.waze.com/ul?navigate=yes&' + (coordinate ? 'll=' : 'q=') + query]
+  ];
+  const options = document.getElementById('event-directions-options');
+  options.replaceChildren(...choices.filter(([name]) => name !== 'Apple Maps' || !/Android/i.test(navigator.userAgent))
+    .map(([label, url]) => {
+      const link = document.createElement('a');
+      link.className = 'btn outline';
+      link.textContent = label;
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.addEventListener('click', () => eventDirections.close());
+      return link;
+    }));
+  const copy = document.getElementById('event-directions-address');
+  const label = coordinate ? 'Coordinates' : 'Address';
+  copy.textContent = displayEventLocation(location);
+  copy.title = 'Copy ' + label.toLowerCase();
+  copy.setAttribute('aria-label', copy.title + ': ' + copy.textContent);
+  copy.onclick = () => void copyEventLocation(location, copy, label);
+  eventDirections.showModal();
+}
+
+function eventCalendarUtc(date) {
+  return date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+}
+
+function eventCalendarText(value) {
+  return String(value || '').replace(/\\/g, '\\\\').replace(/([,;])/g, '\\$1').replace(/\r?\n/g, '\\n');
+}
+
+function foldEventCalendarLine(line) {
+  const encoder = new TextEncoder();
+  let rowBytes = 0;
+  let folded = '';
+  for (const character of line) {
+    const bytes = encoder.encode(character).length;
+    if (rowBytes + bytes > 75) {
+      folded += '\r\n ';
+      rowBytes = 1;
+    }
+    folded += character;
+    rowBytes += bytes;
+  }
+  return folded;
+}
+
+function openEventCalendarExport(event) {
+  const start = new Date(event.datetime).getTime();
+  const options = document.getElementById('event-calendar-export-options');
+  const status = document.getElementById('event-calendar-export-status');
+  const valid = Boolean(event.datetime) && Number.isFinite(start);
+  status.textContent = valid ? '' : 'This event has no scheduled date and time.';
+  options.hidden = !valid;
+  if (valid) {
+    const dateStart = eventCalendarUtc(new Date(start));
+    const dateEnd = eventCalendarUtc(new Date(start + 3 * 60 * 60 * 1000));
+    const location = event.address?.trim() || event.location?.trim() || '';
+    const rsvp = { going: 'Going', maybe: 'Maybe', not_going: 'Not Going' }[event.rsvps?.[currentUser?.authUserId]];
+    const notes = [
+      event.location && 'Location: ' + event.location,
+      rsvp && 'Your RSVP: ' + rsvp,
+      event.description,
+      event.instructions && 'Instructions: ' + event.instructions
+    ].filter(Boolean).join('\n');
+    const file = [
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//GoWitness//Event Export//EN',
+      'BEGIN:VEVENT', 'UID:' + eventCalendarText(event.id) + '@gowitness',
+      'DTSTAMP:' + eventCalendarUtc(new Date()), 'DTSTART:' + dateStart, 'DTEND:' + dateEnd,
+      'SUMMARY:' + eventCalendarText(event.title), 'LOCATION:' + eventCalendarText(location),
+      'DESCRIPTION:' + eventCalendarText(notes), 'END:VEVENT', 'END:VCALENDAR'
+    ].map(foldEventCalendarLine).join('\r\n') + '\r\n';
+    if (eventCalendarDownloadUrl) URL.revokeObjectURL(eventCalendarDownloadUrl);
+    eventCalendarDownloadUrl = URL.createObjectURL(new Blob([file], { type: 'text/calendar;charset=utf-8' }));
+    options.querySelectorAll('[download]').forEach(link => { link.href = eventCalendarDownloadUrl; });
+    const google = new URL('https://calendar.google.com/calendar/render');
+    google.search = new URLSearchParams({
+      action: 'TEMPLATE', text: event.title, dates: dateStart + '/' + dateEnd, location, details: notes
+    });
+    document.getElementById('event-calendar-google').href = google.href;
+  }
+  eventCalendarExport.showModal();
+}
+eventCalendarExport.addEventListener('close', () => {
+  if (eventCalendarExport.open) return;
+  if (eventCalendarDownloadUrl) URL.revokeObjectURL(eventCalendarDownloadUrl);
+  eventCalendarDownloadUrl = '';
+});
+
+function renderEventAttendees(container, attendeeNames, event) {
+  const rows = [
+    ['going', 'Going'], ['maybe', 'Maybe'], ['not_going', 'Not Going']
+  ].map(([key, label], index) => {
+    const row = document.createElement('div');
+    row.className = 'rsvp-attendance-row';
+    const text = document.createElement('dd');
+    const names = attendeeNames[key];
+    const labelCell = document.createElement('dt');
+    labelCell.textContent = label;
+    text.textContent = names.join(', ') || '—';
+    row.append(labelCell, text);
+
+    if (index === 2) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'event-calendar-download';
+      button.setAttribute('aria-label', `Add to calendar: ${event.title}`);
+      button.setAttribute('aria-haspopup', 'dialog');
+      button.title = 'Add to calendar';
+      button.innerHTML = eventSvg('calendar-plus-icon');
+      button.addEventListener('click', () => openEventCalendarExport(event));
+      text.classList.add('event-attendance-with-calendar');
+      text.append(button);
+    }
+    return row;
+  });
+  container.replaceChildren(...rows);
+}
+
+function updateEventCardRsvp(card, event, team) {
+  const choices = { going: 'Going', maybe: 'Maybe', not_going: 'Not Going' };
+  const currentId = currentUser?.authUserId;
+  const selected = event.rsvps?.[currentId] || '';
+  card.dataset.eventRsvp = selected;
+  card.querySelectorAll('[data-rsvp]').forEach(button => {
+    button.setAttribute('aria-pressed', String(button.dataset.rsvp === selected));
+  });
+  card.querySelector('.event-response').textContent = selected
+    ? 'Your RSVP: ' + choices[selected] : 'Your RSVP: No response yet';
+  const attendees = { going: [], maybe: [], not_going: [] };
+  for (const [id, response] of Object.entries(event.rsvps || {})) {
+    if (!attendees[response]) continue;
+    const you = String(id) === String(currentId);
+    const member = team.find(person => String(person.authUserId) === String(id));
+    const name = you ? currentUser?.name : member?.name;
+    if (name) attendees[response].push(you ? name + ' (you)' : name);
+  }
+  renderEventAttendees(card.querySelector('.rsvp-attendees'), attendees, event);
+}
 
 async function renderCalendar() {
   if (!ensureUserSession()) return;
 
-  const events = await loadEventsFromSupabase();
+  const version = ++eventCalendarRefreshVersion;
+  const userId = currentUser.authUserId;
+  const group = getEffectiveGroupName();
+  const isCurrent = () => version === eventCalendarRefreshVersion
+    && userId === currentUser?.authUserId && group === getEffectiveGroupName();
+  const groupTimezone = await getEffectiveGroupTimezone();
+  if (!isCurrent()) return;
+  eventCalendarTimezone = { group, timezone: groupTimezone };
+  const savedEvents = await loadEventsFromSupabase(groupTimezone, isCurrent);
+  if (isCurrent()) {
+    renderEventCalendar(savedEvents, groupTimezone);
+    autofillChatLocation();
+    if (document.getElementById('owner-canceled-events').open) renderCanceledEvents();
+  }
+}
+
+function currentEventCalendarTimezone() {
+  return (eventCalendarTimezone?.group === getEffectiveGroupName() && eventCalendarTimezone.timezone)
+    || (currentUser?.role !== 'super_admin' && currentUser?.groupTimezone)
+    || getBrowserTimezone();
+}
+
+// Month, date, view and filter changes are local. Live data is fetched by
+// renderCalendar on session/group changes, explicit retries and event saves.
+function renderSavedEventCalendar() {
+  if (!currentUser) return;
+  renderEventCalendar(getStoredArray('evangelism_events'), currentEventCalendarTimezone());
+}
+
+function renderEventCalendar(savedEvents, groupTimezone) {
+  const now = Date.now();
+  const targetGroup = getEffectiveGroupName();
+  eventBadgePreviewEvents = eventRulePreviewSamples(now, targetGroup, groupTimezone, currentUser.authUserId);
+  const events = [...savedEvents, ...eventBadgePreviewEvents];
   const team = getStoredArray('evangelism_team');
   const list = document.getElementById('calendar-event-list');
   list.innerHTML = '';
-
-  const groupTimezone = await getEffectiveGroupTimezone();
-  const todayKey = formatDateForTimezone(new Date(), groupTimezone);
-
-  const targetGroup = getEffectiveGroupName();
-
-  // Filter by group
-  const groupEvents = events.filter(evt => {
-    const belongsToGroup = currentUser.role === 'super_admin'
-      ? evt.groupName === targetGroup
-      : evt.groupName === currentUser.groupName;
-    const eventTimezone = evt.timezone || groupTimezone;
-    const eventDateKey = evt.datetime
-      ? formatDateForTimezone(new Date(evt.datetime), eventTimezone)
-      : '';
-
-    return belongsToGroup;
-  });
+  const groupEvents = events.filter(evt => evt.groupName === targetGroup && !eventIsCanceled(evt));
 
   // Sort by date ascending
   groupEvents.sort((a, b) => new Date(a.datetime) - new Date(b.datetime));
+  const activeFilter = eventFilters[eventFilterIndex];
+  const filteredGroupEvents = groupEvents.filter(evt => {
+    if (!activeFilter.responses) return true;
+    const response = evt.rsvps?.[currentUser.authUserId] || '';
+    return activeFilter.responses.includes(response);
+  });
 
   const eventCalendar = document.getElementById('event-calendar');
   const viewButton = document.getElementById('cycle-event-view');
@@ -3236,130 +5348,146 @@ async function renderCalendar() {
     viewButton.title = nextViewLabel;
     const label = viewButton.querySelector('.sr-only');
     if (label) label.textContent = nextViewLabel;
-    const iconPath = viewButton.querySelector('svg path');
-    if (iconPath) iconPath.setAttribute('d', isCalendarView
-      ? 'M8 3v3m8-3v3M4 9h16M5 5h14a1 1 0 0 1 1 1v14H4V6a1 1 0 0 1 1-1Z'
-      : 'M4 7h16M4 12h16M4 17h16M2 7h.01M2 12h.01M2 17h.01');
+    viewButton.querySelector('use')?.setAttribute('href', isCalendarView ? '#calendar-icon' : '#bulleted-list-icon');
   }
-  if (isCalendarView) renderEventCalendarCopy(groupEvents);
+  const eventsByDate = new Map();
+  if (isCalendarView) {
+    const year = eventCalendarMonth.getFullYear();
+    const month = eventCalendarMonth.getMonth() + 1;
+    const firstDay = eventDateKey(year, month, 1);
+    const lastDay = eventDateKey(year, month, new Date(year, month, 0).getDate());
+    for (const event of filteredGroupEvents) {
+      const date = new Date(event.datetime);
+      if (!event.datetime || !Number.isFinite(date.getTime())) continue;
+      const start = formatDateForTimezone(date, event.timezone || groupTimezone);
+      const end = event.endDate || event.end_date || start;
+      for (let key = start < firstDay ? firstDay : start; key <= lastDay && key <= end; key = eventDayOffset(key, 1)) {
+        if (!eventsByDate.has(key)) eventsByDate.set(key, []);
+        eventsByDate.get(key).push(event);
+      }
+    }
+    renderEventCalendarCopy(eventsByDate, formatDateForTimezone(new Date(now), groupTimezone));
+  }
 
   const upcomingEvents = isCalendarView
-    ? groupEvents.filter(evt => evt.datetime && formatDateForTimezone(new Date(evt.datetime), evt.timezone || groupTimezone) === eventCalendarDate)
-    : groupEvents.filter(evt => {
-      const eventTimezone = evt.timezone || groupTimezone;
-      const eventDateKey = evt.datetime
-        ? formatDateForTimezone(new Date(evt.datetime), eventTimezone)
-        : '';
-      return eventDateKey >= todayKey;
+    ? eventsByDate.get(eventCalendarDate) || []
+    : filteredGroupEvents.filter(evt => {
+      const { start, end } = getEventTimeBounds(evt);
+      return Number.isFinite(start) && end > now;
     });
 
-  const eventsHeading = document.getElementById('upcoming-events-title');
-  if (eventsHeading) eventsHeading.textContent = isCalendarView
-    ? (eventCalendarDate ? `Events on ${eventCalendarDate}` : 'Events')
-    : 'Upcoming Local Outings';
+  const filterButton = document.getElementById('open-event-filter');
+  const filterLabel = document.getElementById('event-filter-label');
+  if (filterLabel) filterLabel.textContent = activeFilter.label;
+  if (filterButton) {
+    filterButton.title = 'Show next RSVP filter';
+    filterButton.setAttribute('aria-label', `RSVP filter: ${activeFilter.label}. Show next filter`);
+  }
 
   if (upcomingEvents.length === 0) {
-    list.innerHTML = `<p class="empty-state">${isCalendarView ? 'No events on this day.' : 'No upcoming events scheduled for your group.'}</p>`;
+    if (!isCalendarView || eventCalendarDate) {
+      list.innerHTML = `<p class="empty-state">${isCalendarView ? 'No events on this day.' : 'No upcoming outings match this filter.'}</p>`;
+    }
+    refreshEventCardUrgency();
     return;
   }
 
   const isLeader = ['super_admin', 'director', 'admin'].includes(currentUser.role);
+  const rsvpOptions = [
+    ['going', 'Going', 'check-icon'],
+    ['maybe', 'Maybe', 'question-mark-icon'],
+    ['not_going', 'Not Going', 'cross-mark-icon']
+  ];
 
-  upcomingEvents.forEach(evt => {
-    const eventTimezone = evt.timezone || groupTimezone;
-    const formattedDate = new Date(evt.datetime).toLocaleString([], {
-      timeZone: eventTimezone,
-      weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
-    });
-
-    const currentRsvp = (evt.rsvps && evt.rsvps[currentUser.authUserId]) || '';
-    const eventLocation = typeof evt.location === 'string' ? evt.location.trim() : '';
-    const displayedLocation = eventLocation ? displayEventLocation(eventLocation) : 'Location not provided';
-    const mapsLink = eventLocation
-      ? `<a class="event-navigation-link" href="${escapeHtml(getMapsUrl(eventLocation))}" aria-label="Navigate to ${escapeHtml(eventLocation)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M8 5h11v11"/></svg><span>Navigate</span></a>`
-      : '';
-
-    // Calculate attendee lists
-    const goingNames = [];
-    const maybeNames = [];
-    const not_goingNames = [];
-    if (evt.rsvps) {
-      Object.entries(evt.rsvps).forEach(([uId, response]) => {
-        const u = team.find(t => t.authUserId === uId);
-        if (u) {
-          if (response === 'going') goingNames.push(u.name);
-          if (response === 'maybe') maybeNames.push(u.name);
-          if (response === 'not_going') not_goingNames.push(u.name);
-        }
-      });
-    }
-
-    const card = document.createElement('div');
+  for (const evt of upcomingEvents) {
+    const { start, end } = getEventTimeBounds(evt);
+    const timezone = evt.timezone || groupTimezone;
+    const eventDate = new Date(start);
+    const startDay = formatDateForTimezone(eventDate, timezone);
+    const lastDay = evt.endDate || evt.end_date || startDay;
+    const dateParts = new Intl.DateTimeFormat(undefined, {
+      weekday: 'short', month: 'short', day: 'numeric', timeZone: timezone
+    }).formatToParts(eventDate);
+    const dateLabel = lastDay === startDay
+      ? dateParts.map(({type, value}) => ['month', 'day'].includes(type) ? '<strong>' + escapeHtml(value) + '</strong>' : escapeHtml(value)).join('')
+      : escapeHtml(dateParts.find(part => part.type === 'weekday').value) + ', <strong>'
+        + escapeHtml(formatEventRange(startDay, lastDay)) + '</strong>';
+    const timeLabel = eventDate.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', timeZone: timezone });
+    const currentRsvp = evt.rsvps?.[currentUser.authUserId] || '';
+    const statusLabel = evt.status === 'Tentative' ? 'Tentative' : 'Confirmed';
+    const location = evt.location?.trim() || '';
+    const address = evt.address?.trim() || '';
+    const canEdit = isLeader && !evt.previewOnly;
+    const card = document.createElement('article');
     card.className = 'event-card';
-    const eventDateKey = evt.datetime
-      ? formatDateForTimezone(new Date(evt.datetime), eventTimezone)
-      : '';
-    const isCompleted = Boolean(eventDateKey && eventDateKey < todayKey);
-    const statusLabel = isCompleted ? 'Completed' : evt.status;
-    const statusKey = String(statusLabel || '').toLowerCase().replace(/[^a-z]+/g, '-');
-    const statusDescription = statusLabel === 'Tentative'
-      ? 'This outing is planned but not finalized.'
-      : statusLabel === 'Completed'
-        ? 'The scheduled date for this outing has passed.'
-        : 'This outing is scheduled and confirmed.';
-    const statusIcon = statusLabel === 'Tentative'
-      ? '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor" stroke="none"/>'
-      : '<circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/>';
+    card.dataset.eventId = String(evt.id);
+    card.dataset.eventRsvp = currentRsvp;
+    card.dataset.eventStartMs = String(start);
+    card.dataset.eventEndMs = String(end);
     card.innerHTML = `
-      <div class="event-header">
-        <span class="event-title">${escapeHtml(evt.title)}</span>
-        <button type="button" class="status-badge event-status-indicator ${escapeHtml(statusKey)}" aria-label="Event status: ${escapeHtml(statusLabel)}" aria-expanded="false" title="${escapeHtml(statusLabel)}">
-          <svg viewBox="0 0 24 24" aria-hidden="true">${statusIcon}</svg>
-          <span class="event-status-tooltip" role="tooltip">${escapeHtml(statusDescription)}</span>
-        </button>
+      <header class="event-header">
+        <h3 class="event-title">${canEdit
+          ? '<button type="button" class="event-title-button" aria-haspopup="dialog" title="Edit event">' + escapeHtml(evt.title) + '</button>'
+          : escapeHtml(evt.title)}</h3>
+        <span class="event-status-marker" role="img" aria-label="${statusLabel}" title="${statusLabel}">${eventSvg(eventStatusIcon(statusLabel))}</span>
+      </header>
+      <time class="event-time" datetime="${eventDate.toISOString()}"><span class="event-date">${dateLabel}</span> · ${escapeHtml(timeLabel)}</time>
+      <p class="event-countdown" hidden><span aria-hidden="true">!</span> <span class="event-countdown-label"></span></p>
+      <div class="event-meeting"></div>
+      ${evt.organizer ? '<p class="event-organizer">Organized by ' + escapeHtml(evt.organizer) + '</p>' : ''}
+      ${evt.groupName ? '<p class="event-organizer">Team: ' + escapeHtml(evt.groupName) + '</p>' : ''}
+      ${evt.description ? '<p class="event-desc">' + escapeHtml(evt.description) + '</p>' : ''}
+      ${evt.instructions ? '<p class="event-instructions">' + (canEdit
+        ? '<button type="button" class="event-inline-action event-edit-instructions" title="Edit instructions" aria-haspopup="dialog">' + escapeHtml(evt.instructions) + '</button>'
+        : escapeHtml(evt.instructions)) + '</p>' : ''}
+      ${evt.previewOnly ? '<p class="event-preview-note">Preview sample</p>' : ''}
+      <div class="rsvp-buttons" role="group" aria-label="RSVP for ${escapeHtml(evt.title)}">
+        ${rsvpOptions.map(([key, label, icon]) => `<button type="button" class="rsvp-btn" data-rsvp="${key}" title="${label}" aria-label="${label}" aria-pressed="${currentRsvp === key}" ${evt.previewOnly ? 'disabled' : ''}>${eventSvg(icon)}</button>`).join('')}
       </div>
-      <div class="event-meta">
-        <span>📅 ${escapeHtml(formattedDate)}</span>
-        <div class="event-location-row">
-          <span class="event-location-text">📍 ${escapeHtml(displayedLocation)}</span>
-          ${eventLocation ? '<button type="button" class="event-copy-location" aria-label="Copy full location" title="Copy full location"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button>' : ''}
-          ${mapsLink}
-        </div>
-      </div>
-      <p class="event-desc">${escapeHtml(evt.description || 'No description provided.')}</p>
-      <div class="event-calendar-actions">
-        <button type="button" class="btn-text small" onclick="downloadEventCalendar('${escapeHtml(String(evt.id))}')">Add to calendar</button>
-      </div>
-      
-      <!-- RSVP CONTROLS -->
-      <div class="rsvp-section">
-        <div class="rsvp-title">Your RSVP:</div>
-        <div class="rsvp-buttons">
-          <button type="button" class="rsvp-btn ${currentRsvp === 'going' ? 'active-going' : ''}" aria-label="Going" aria-pressed="${currentRsvp === 'going'}" title="Going" onclick="setRSVP('${escapeHtml(String(evt.id))}', 'going')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg><span class="sr-only">Going</span></button>
-          <button type="button" class="rsvp-btn ${currentRsvp === 'maybe' ? 'active-maybe' : ''}" aria-label="Maybe" aria-pressed="${currentRsvp === 'maybe'}" title="Maybe" onclick="setRSVP('${escapeHtml(String(evt.id))}', 'maybe')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 7.7a3.8 3.8 0 1 1 7 2c-1.2 1.6-3.2 2.2-3.2 4.5" stroke-width="2.4"/><circle cx="12" cy="18.5" r="1.6" fill="currentColor" stroke="none"/></svg><span class="sr-only">Maybe</span></button>
-          <button type="button" class="rsvp-btn ${currentRsvp === 'not_going' ? 'active-not_going' : ''}" aria-label="Not Going" aria-pressed="${currentRsvp === 'not_going'}" title="Not Going" onclick="setRSVP('${escapeHtml(String(evt.id))}', 'not_going')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg><span class="sr-only">Not Going</span></button>
-        </div>
-        <div class="rsvp-attendees">
-          <strong>Going (${goingNames.length}):</strong> ${goingNames.join(', ') || 'None yet'}<br>
-          <strong>Maybe (${maybeNames.length}):</strong> ${maybeNames.join(', ') || 'None yet'}<br>
-          <strong>Not Going (${not_goingNames.length}):</strong> ${not_goingNames.join(', ') || 'None yet'}
-        </div>
-      </div>
-
-      ${isLeader ? `
-        <div class="log-actions" style="margin-top:12px;">
-          <button class="btn-action edit" onclick="openEditEventModal('${escapeHtml(String(evt.id))}')">Edit Event</button>
-          <button class="btn-action delete" onclick="deleteEvent('${escapeHtml(String(evt.id))}')">Delete Event</button>
-        </div>
-      ` : ''}
-    `;
-    const copyLocationButton = card.querySelector('.event-copy-location');
-    copyLocationButton?.addEventListener('click', () => copyEventLocation(eventLocation, copyLocationButton));
-    list.appendChild(card);
-  });
+      <p class="event-response" aria-live="polite"></p>
+      <dl class="rsvp-attendees"></dl>`;
+    card.querySelector('.event-title-button')?.addEventListener('click', () => void openEventEditor(evt));
+    card.querySelector('.event-edit-instructions')?.addEventListener('click', () => void openEventEditor(evt, 'instructions'));
+    for (const [label, value] of [['Location', location], ['Address', address]]) {
+      if (!value) continue;
+      const displayed = displayEventLocation(value);
+      const isCoordinates = displayed !== value;
+      const copyLabel = isCoordinates ? 'Coordinates' : label;
+      const row = document.createElement('p');
+      row.className = 'event-meeting-row';
+      const copyButton = document.createElement('button');
+      copyButton.type = 'button';
+      copyButton.className = 'event-inline-action event-copy-details';
+      copyButton.title = 'Copy ' + copyLabel.toLowerCase();
+      copyButton.setAttribute('aria-label', copyButton.title + ': ' + displayed);
+      copyButton.append(document.createTextNode(displayed));
+      copyButton.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>');
+      copyButton.addEventListener('click', () => void copyEventLocation(
+        label === 'Location' && !isCoordinates ? [location, address].filter(Boolean).join('\n') : value, copyButton, copyLabel));
+      row.append(copyButton);
+      if (!address || label === 'Address') {
+        const pin = document.createElement('button');
+        pin.type = 'button';
+        pin.className = 'event-direction-button event-dialog-icon';
+        pin.title = 'Get directions';
+        pin.setAttribute('aria-label', 'Get directions to ' + displayed);
+        pin.setAttribute('aria-haspopup', 'dialog');
+        pin.innerHTML = eventSvg('map-pin-icon');
+        pin.addEventListener('click', () => openEventDirections(value));
+        row.append(pin);
+      }
+      card.querySelector('.event-meeting').append(row);
+    }
+    card.querySelectorAll('[data-rsvp]').forEach(button => {
+      button.addEventListener('click', () => void window.setRSVP(String(evt.id), button.dataset.rsvp));
+    });
+    list.append(card);
+    updateEventCardRsvp(card, evt, team);
+  }
+  refreshEventCardUrgency();
 }
 
-function renderEventCalendarCopy(events) {
+function renderEventCalendarCopy(eventsByDate, today) {
   const monthButton = document.getElementById('event-calendar-month');
   const days = document.getElementById('event-calendar-days');
   if (!monthButton || !days) return;
@@ -3372,213 +5500,84 @@ function renderEventCalendarCopy(events) {
     const month = String(date.getMonth() + 1).padStart(2, '0');
     const day = String(date.getDate()).padStart(2, '0');
     const key = `${year}-${month}-${day}`;
-    const count = events.filter(event => event.datetime && formatDateForTimezone(new Date(event.datetime), event.timezone || getBrowserTimezone()) === key).length;
+    const count = eventsByDate.get(key)?.length || 0;
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'calendar-day';
     button.dataset.date = key;
     button.setAttribute('aria-label', `${date.toLocaleDateString(undefined, { dateStyle: 'full' })}, ${count} event${count === 1 ? '' : 's'}`);
     button.setAttribute('aria-pressed', String(key === eventCalendarDate));
-    if (key === new Date().toISOString().slice(0, 10)) button.setAttribute('aria-current', 'date');
+    if (key === today) button.setAttribute('aria-current', 'date');
     if (count) button.classList.add('active');
     button.innerHTML = `<span class="calendar-day-number">${date.getDate()}</span>${count ? `<span class="calendar-day-mark">• ${count}</span>` : ''}`;
     button.addEventListener('click', () => {
       eventCalendarDate = key;
-      void renderCalendar();
+      renderSavedEventCalendar();
+      days.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
     });
     days.appendChild(button);
   }
 }
 
-document.addEventListener('click', event => {
-  const target = event.target.closest('.event-status-indicator');
-  document.querySelectorAll('.event-status-indicator.is-tooltip-open').forEach(button => {
-    if (button === target) return;
-    button.classList.remove('is-tooltip-open');
-    button.setAttribute('aria-expanded', 'false');
-  });
-  if (!target) return;
-  const open = target.classList.toggle('is-tooltip-open');
-  target.setAttribute('aria-expanded', String(open));
-  event.stopPropagation();
+document.getElementById('open-event-filter')?.addEventListener('click', () => {
+  eventFilterIndex = (eventFilterIndex + 1) % eventFilters.length;
+  renderSavedEventCalendar();
 });
 
 document.getElementById('cycle-event-view')?.addEventListener('click', () => {
   eventsView = eventsView === 'calendar' ? 'list' : 'calendar';
-  void renderCalendar();
+  renderSavedEventCalendar();
 });
-document.getElementById('previous-event-month')?.addEventListener('click', () => {
-  eventCalendarMonth = new Date(eventCalendarMonth.getFullYear(), eventCalendarMonth.getMonth() - 1, 1);
-  eventCalendarDate = '';
-  void renderCalendar();
-});
-document.getElementById('next-event-month')?.addEventListener('click', () => {
-  eventCalendarMonth = new Date(eventCalendarMonth.getFullYear(), eventCalendarMonth.getMonth() + 1, 1);
-  eventCalendarDate = '';
-  void renderCalendar();
-});
+for (const [id, offset] of [['previous-event-month', -1], ['next-event-month', 1]]) {
+  document.getElementById(id)?.addEventListener('click', () => {
+    eventCalendarMonth = new Date(eventCalendarMonth.getFullYear(), eventCalendarMonth.getMonth() + offset, 1);
+    eventCalendarDate = '';
+    renderSavedEventCalendar();
+  });
+}
 document.getElementById('event-calendar-month')?.addEventListener('click', () => {
-  const now = new Date();
-  eventCalendarMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-  eventCalendarDate = now.toISOString().slice(0, 10);
-  void renderCalendar();
+  eventCalendarDate = formatDateForTimezone(new Date(), currentEventCalendarTimezone());
+  const [year, month] = eventCalendarDate.split('-').map(Number);
+  eventCalendarMonth = new Date(year, month - 1, 1);
+  renderSavedEventCalendar();
 });
-document.getElementById('open-event-form-layout')?.addEventListener('click', () => {
-  const modal = document.getElementById('add-event-modal');
-  if (!modal) return;
-  modal.classList.add('active');
-  document.getElementById('event-title')?.focus();
-});
-document.getElementById('close-add-event-modal')?.addEventListener('click', () => {
-  document.getElementById('add-event-modal')?.classList.remove('active');
-});
-document.getElementById('add-event-modal')?.addEventListener('click', event => {
-  if (event.target.id === 'add-event-modal') event.currentTarget.classList.remove('active');
-});
-
-function icalEscape(value) {
-  return String(value || '').replace(/\\/g, '\\\\').replace(/([,;])/g, '\\$1').replace(/\r?\n/g, '\\n');
-}
-
-function icalDate(value) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
-}
-
-window.downloadEventCalendar = function(eventId) {
-  const event = JSON.parse(localStorage.getItem('evangelism_events') || '[]')
-    .find(item => String(item.id) === String(eventId));
-  if (!event || !event.datetime) return;
-  const start = icalDate(event.datetime);
-  const end = icalDate(new Date(new Date(event.datetime).getTime() + 60 * 60 * 1000));
-  const ics = [
-    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Tracking App//Events//EN',
-    'BEGIN:VEVENT', `UID:tracking-${icalEscape(event.id)}@tracking-app`, `DTSTAMP:${icalDate(new Date())}`,
-    `DTSTART:${start}`, `DTEND:${end}`, `SUMMARY:${icalEscape(event.title)}`,
-    `LOCATION:${icalEscape(event.location)}`, `DESCRIPTION:${icalEscape(event.description)}`,
-    'END:VEVENT', 'END:VCALENDAR'
-  ].join('\r\n');
-  const url = URL.createObjectURL(new Blob([ics], { type: 'text/calendar;charset=utf-8' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `${String(event.title || 'event').toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'event'}.ics`;
-  link.click();
-  URL.revokeObjectURL(url);
-};
-
 window.setRSVP = async function(eventId, status) {
-  if (!currentUser?.authUserId) return;
+  if (!currentUser?.authUserId || !['going', 'maybe', 'not_going'].includes(status)) return;
   const events = JSON.parse(localStorage.getItem('evangelism_events') || '[]');
   const evt = events.find(e => String(e.id) === String(eventId));
-  if (evt) {
+  if (evt && evt.groupName === getEffectiveGroupName() && !eventIsCanceled(evt)) {
     if (!evt.rsvps) evt.rsvps = {};
+    if (evt.rsvps[currentUser.authUserId] === status) return;
     evt.rsvps[currentUser.authUserId] = status;
     localStorage.setItem('evangelism_events', JSON.stringify(events));
     queueEventRsvp(evt.id, currentUser.authUserId, status);
-    await renderCalendar();
-    const synced = await syncPendingEventRsvps();
-    if (synced) await renderCalendar();
-  }
-};
-
-window.openEditEventModal = function(eventId) {
-  const events = JSON.parse(localStorage.getItem('evangelism_events') || '[]');
-  const evt = events.find(e => String(e.id) === String(eventId));
-  if (!evt) return;
-
-  document.getElementById('edit-event-id').value = String(evt.id);
-  document.getElementById('edit-event-title').value = evt.title;
-  document.getElementById('edit-event-date').value = evt.timezone
-    ? utcToTimezoneDateTimeInput(evt.datetime, evt.timezone)
-    : toLocalDateTimeInput(evt.datetime);
-  document.getElementById('edit-event-status').value = evt.status;
-  document.getElementById('edit-event-location').value = evt.location || '';
-  document.getElementById('edit-event-description').value = evt.description;
-
-  document.getElementById('edit-event-modal').classList.add('active');
-};
-
-document.getElementById('close-event-modal-btn').addEventListener('click', () => {
-  document.getElementById('edit-event-modal').classList.remove('active');
-});
-
-document.getElementById('edit-event-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const id = String(document.getElementById('edit-event-id').value);
-  const events = JSON.parse(localStorage.getItem('evangelism_events') || '[]');
-  const index = events.findIndex(e => String(e.id) === id);
-
-  if (index !== -1) {
-    const editedDatetime = document.getElementById('edit-event-date').value;
-    const eventTimezone = events[index].timezone || await getEffectiveGroupTimezone();
-    events[index].title = document.getElementById('edit-event-title').value;
-    events[index].datetime = localDateTimeToUTC(editedDatetime, eventTimezone);
-    events[index].timezone = eventTimezone;
-    events[index].status = document.getElementById('edit-event-status').value;
-    events[index].location = document.getElementById('edit-event-location').value.trim();
-    events[index].description = document.getElementById('edit-event-description').value;
-
-    const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
-    if (supabase) {
-      try {
-        const { error: updateError } = await supabase
-          .from('events')
-          .update({
-            title: events[index].title,
-            event_datetime: events[index].datetime,
-            event_timezone: events[index].timezone,
-            status: events[index].status,
-            location: events[index].location,
-            description: events[index].description,
-            updated_at: new Date().toISOString()
-          })
-          .eq('id', id);
-
-        if (updateError) {
-          throw new Error(updateError.message);
-        } else {
-          console.log('Event updated in Supabase:', id);
+    const card = [...document.querySelectorAll('#calendar-event-list .event-card')]
+      .find(item => String(item.dataset.eventId) === String(evt.id));
+    if (card) {
+      updateEventCardRsvp(card, evt, getStoredArray('evangelism_team'));
+      refreshEventCardUrgency();
+      const activeFilter = eventFilters[eventFilterIndex];
+      if (activeFilter.responses && !activeFilter.responses.includes(status)) {
+        card.remove();
+        if (!document.querySelector('#calendar-event-list .event-card')) {
+          const empty = document.createElement('p');
+          empty.className = 'empty-state';
+          empty.textContent = eventsView === 'calendar' ? 'No events on this day.' : 'No events match this RSVP filter.';
+          document.getElementById('calendar-event-list')?.append(empty);
         }
-      } catch (err) {
-        alert(`Unable to update the event: ${err.message}`);
-        return;
+        refreshEventCardUrgency();
       }
     }
-
-    localStorage.setItem('evangelism_events', JSON.stringify(events));
-    document.getElementById('edit-event-modal').classList.remove('active');
-    await renderCalendar();
-  }
-});
-
-window.deleteEvent = async function(eventId) {
-  if (confirm('Delete this event outing?')) {
-    const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
-    if (supabase) {
-      try {
-        const { error: deleteError } = await supabase
-          .from('events')
-          .delete()
-          .eq('id', String(eventId));
-
-        if (deleteError) {
-          throw new Error(deleteError.message);
-        } else {
-          console.log('Event deleted from Supabase:', eventId);
-        }
-      } catch (err) {
-        alert(`Unable to delete the event: ${err.message}`);
-        return;
-      }
-    }
-
-    let events = JSON.parse(localStorage.getItem('evangelism_events') || '[]');
-    events = events.filter(e => String(e.id) !== String(eventId));
-    localStorage.setItem('evangelism_events', JSON.stringify(events));
-    await renderCalendar();
+    // The card already reflects the local RSVP above. Re-rendering the entire
+    // Events list after sync makes the page jump and loses the user's position.
+    void syncPendingEventRsvps();
   }
 };
+
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || document.querySelector('dialog:modal')) return;
+  document.querySelector('.modal.active')?.classList.remove('active');
+});
 
 // --- RESOURCES MANAGEMENT ---
 async function seedDefaultResourcesForGroup(groupName, groupId, supabase) {
@@ -4820,17 +6819,15 @@ function currentGoalWeekKey() {
 }
 
 function renderPersonalGoal(logs) {
-  const targetField = document.getElementById('personal-goal-target');
   const progress = document.getElementById('personal-goal-progress');
-  if (!targetField || !progress || !currentUser) return;
+  if (!progress || !currentUser) return;
   const key = `tracking-personal-goal-${currentUser.authUserId || currentUser.email || 'local'}`;
   const goal = JSON.parse(localStorage.getItem(key) || 'null');
   const target = Number(goal?.target || 0);
-  targetField.value = target || '';
   const weekKey = currentGoalWeekKey();
   const start = new Date(`${weekKey}T00:00:00Z`);
   const count = logs.filter(log => log.authorId === currentUser.authUserId && new Date(`${String(log.date || '').slice(0, 10)}T00:00:00Z`) >= start).length;
-  progress.textContent = target ? `${Math.min(count, target)} of ${target} this week` : 'Set a weekly target';
+  progress.textContent = target ? `${Math.min(count, target)} of ${target} conversations this week` : 'Set a weekly target';
 }
 
 document.getElementById('personal-goal-form')?.addEventListener('submit', event => {
@@ -4842,7 +6839,7 @@ document.getElementById('personal-goal-form')?.addEventListener('submit', event 
   localStorage.setItem(key, JSON.stringify({ target, updatedAt: new Date().toISOString() }));
   const status = document.getElementById('personal-goal-status');
   status.textContent = 'Goal saved.';
-  setTimeout(() => { status.textContent = ''; }, 2500);
+  document.getElementById('personal-goal-dialog')?.close();
   void renderTeamStats();
 });
 
@@ -5230,7 +7227,89 @@ async function loadWitnessChats(chatIds, startHours = 0, endHours = 24) {
   return (data || []).map(mapRecentWitnessChat);
 }
 
-async function renderWitnessesToday(period = 'today') {
+async function showRecentWitnessChats(person, startHours, endHours, period) {
+  const dialog = document.getElementById('recent-witness-chats-dialog');
+  const title = document.getElementById('recent-witness-chats-title');
+  const subtitle = document.getElementById('recent-witness-chats-date');
+  const list = document.getElementById('recent-witness-chats-list');
+  if (!dialog || !title || !subtitle || !list) return;
+
+  title.textContent = `${person.name}'s witnessing log`;
+  const date = new Date();
+  if (period === 'yesterday') date.setDate(date.getDate() - 1);
+  subtitle.textContent = date.toLocaleDateString(undefined, {
+    weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'
+  });
+  list.innerHTML = '<li class="empty-state">Loading chats...</li>';
+  if (!dialog.open) dialog.showModal();
+
+  try {
+    const chats = await loadWitnessChats(person.chatIds, startHours, endHours);
+    let reactions = [];
+    let reactionsUnavailable = false;
+    try {
+      reactions = await loadChatReactions(chats.map(chat => chat.id));
+    } catch (error) {
+      console.warn('Unable to load recent chat reactions:', error);
+      reactionsUnavailable = true;
+    }
+
+    list.innerHTML = '';
+    if (!chats.length) {
+      list.innerHTML = '<li class="empty-state">No chats found for this day.</li>';
+      return;
+    }
+    chats.forEach(chat => {
+      const item = document.createElement('li');
+      item.className = 'log-item';
+      const tagsHtml = (chat.evangelists || []).map(participant => {
+        const name = getEvangelistName(participant);
+        return `<span class="tag ${name === chat.authorName ? 'logged-by' : ''}">${escapeHtml(name)}</span>`;
+      }).join('');
+      const photoUrl = typeof chat.photo === 'string' ? chat.photo.trim() : '';
+      const photoHtml = photoUrl && !['null', 'undefined'].includes(photoUrl.toLowerCase())
+        ? `<img src="${escapeHtml(photoUrl)}" alt="Conversation photo" class="log-photo" />`
+        : '';
+      item.innerHTML = `
+        <div class="log-item-header">
+          <span class="log-item-title">${escapeHtml(chat.name || 'Conversation')}</span>
+          <span class="log-item-date">${escapeHtml(chat.date || '')}</span>
+        </div>
+        <div class="evangelist-tags">${tagsHtml}</div>
+        ${chat.location ? `<div class="log-item-location">${escapeHtml(chat.location)}</div>` : ''}
+        ${chat.church ? `<div class="log-item-location"><strong>Church:</strong> ${escapeHtml(chat.church)}</div>` : ''}
+        <div class="log-progress"><span class="progress-symbol" aria-hidden="true">${getProgressSymbol(chat.progress)}</span><span class="progress-value">${escapeHtml(getProgressLabel(chat.progress))}</span></div>
+        ${photoHtml}
+        <p class="log-item-notes">${escapeHtml(chat.notes || 'No notes added.')}</p>
+        ${renderChatReactionControls(chat, reactions, reactionsUnavailable)}
+      `;
+      item.setAttribute('role', 'button');
+      item.tabIndex = 0;
+      item.setAttribute('aria-label', `View details for ${chat.name || 'conversation'}`);
+      const openDetails = event => {
+        if (event.target.closest('button, a, input, select, textarea')) return;
+        dialog.close();
+        window.openChatDetails(chat.id, chat);
+      };
+      item.addEventListener('click', openDetails);
+      item.addEventListener('keydown', event => {
+        if ((event.key === 'Enter' || event.key === ' ') && !event.target.closest('button, a, input, select, textarea')) {
+          event.preventDefault();
+          dialog.close();
+          window.openChatDetails(chat.id, chat);
+        }
+      });
+      list.appendChild(item);
+    });
+  } catch (error) {
+    console.warn('Unable to load witness chats:', error);
+    list.innerHTML = '<li class="empty-state">Chats are unavailable. Close and try again.</li>';
+  }
+}
+
+const witnessRenderVersions = new Map();
+
+async function renderWitnessesToday(period = 'today', { preserveActivity = false } = {}) {
   const isToday = period === 'today';
   const startHours = isToday ? 0 : 24;
   const endHours = isToday ? 24 : 48;
@@ -5238,242 +7317,721 @@ async function renderWitnessesToday(period = 'today') {
   const title = isToday ? 'Who witnessed today' : 'Who witnessed yesterday';
   const summary = document.getElementById(`witnesses-${suffix}-summary`);
   const list = document.getElementById(`witnesses-${suffix}-list`);
-  summary.textContent = `${title} (Loading...)`;
-  list.innerHTML = '<li class="empty-state">Loading recent activity...</li>';
+  const teamTotal = document.getElementById(`witnesses-${suffix}-team-total`);
+  const renderVersion = (witnessRenderVersions.get(period) || 0) + 1;
+  witnessRenderVersions.set(period, renderVersion);
+  if (!preserveActivity) {
+    if (teamTotal) teamTotal.textContent = '';
+    summary.textContent = `${title} (Loading...)`;
+    list.innerHTML = '<li class="empty-state">Loading recent activity...</li>';
+  }
 
   try {
     const witnesses = await loadRecentWitnessLogs(startHours, endHours);
     const witnessCounts = new Map();
     witnesses.forEach(witness => {
+      if (!witness.group_name || !isDashboardTeamVisible(witness.group_name)) return;
       const participants = normalizeWitnessNames(witness.participants);
-      if (!participants.length || !witness.group_name) return;
-      const witnessKey = `${participants.map(name => name.toLowerCase()).join('|')}|${witness.group_name}`;
-      const existing = witnessCounts.get(witnessKey);
-      if (existing) {
-        existing.chats += Number(witness.chat_count) || 0;
-        existing.chatIds.push(...(witness.chat_ids || []).map(String));
-        return;
-      }
-      witnessCounts.set(witnessKey, {
-        participants,
-        chats: Number(witness.chat_count) || 0,
-        team: witness.group_name,
-        country: witness.country || '',
-        chatIds: (witness.chat_ids || []).map(String)
+      if (!participants.length) return;
+      const chatIds = [...new Set((witness.chat_ids || []).map(String))];
+      participants.forEach(name => {
+        const key = name.trim().toLowerCase();
+        let person = witnessCounts.get(key);
+        if (!person) {
+          person = { name, chatIds: new Set(), fallbackChats: 0 };
+          witnessCounts.set(key, person);
+        }
+        if (chatIds.length) chatIds.forEach(id => person.chatIds.add(id));
+        else person.fallbackChats += Number(witness.chat_count) || 0;
       });
     });
 
-    const currentGroup = getEffectiveGroupName();
-    const allWitnessGroups = Array.from(witnessCounts.values());
-    const currentUserKeys = new Set([
-      currentUser?.authUserId, currentUser?.name, currentUser?.fullName
-    ].filter(Boolean).map(value => String(value).trim().toLowerCase()));
-    const witnessList = allWitnessGroups
-      .filter(witness => witnessTeamFilter === 'all-teams'
-        || (witnessTeamFilter === 'my-team' && witness.team === currentGroup)
-        || (witnessTeamFilter === 'me' && witness.participants.some(participant =>
-          currentUserKeys.has(String(participant).trim().toLowerCase()))))
+    const witnessList = Array.from(witnessCounts.values())
+      .map(person => ({
+        participants: [person.name],
+        chats: person.chatIds.size || person.fallbackChats,
+        chatIds: [...person.chatIds]
+      }))
+      .filter(person => person.chats > 0)
       .sort((a, b) => b.chats - a.chats
-        || a.participants.join(', ').localeCompare(b.participants.join(', '), undefined, { sensitivity: 'base' }));
-    const peopleCount = new Set(witnessList.flatMap(witness => witness.participants)
-      .map(name => name.trim().toLowerCase())).size;
-    summary.textContent = `${title} (${peopleCount} ${peopleCount === 1 ? 'person' : 'people'})`;
-    list.innerHTML = '';
+        || a.participants[0].localeCompare(b.participants[0], undefined, { sensitivity: 'base' }));
+    const peopleCount = witnessList.length;
+    if (witnessRenderVersions.get(period) !== renderVersion) return;
 
+    const allChatIds = [...new Set(witnessList.flatMap(witness => witness.chatIds))];
+    let chatById = new Map();
+    if (allChatIds.length) {
+      try {
+        const chats = await loadWitnessChats(allChatIds, startHours, endHours);
+        chatById = new Map(chats.map(chat => [String(chat.id), chat]));
+      } catch (error) {
+        console.warn('Unable to load witnessing durations:', error.message);
+      }
+    }
+    if (witnessRenderVersions.get(period) !== renderVersion) return;
+    summary.textContent = `${title} (${peopleCount} ${peopleCount === 1 ? 'person' : 'people'})`;
     if (!witnessList.length) {
       list.innerHTML = `<li class="empty-state">No chats have been logged in the ${isToday ? 'last 24 hours' : 'last 48-24 hours'}.</li>`;
-      return;
+      if (teamTotal) teamTotal.textContent = '';
+      return true;
     }
+    const minutesByDuration = new Map([
+      ['under-10m', 10], ['10-20m', 20], ['about-30m', 30], ['about-45m', 45],
+      ['about-1h', 60], ['about-1-5h', 90], ['90m-plus', 90]
+    ]);
+    const durationLabel = chatIds => {
+      const chats = chatIds.map(id => chatById.get(String(id))).filter(Boolean);
+      if (!chats.length || chats.length !== chatIds.length) return 'Time not recorded';
+      const minutes = chats.map(chat => minutesByDuration.get(chat.chatDuration));
+      if (minutes.some(value => value === undefined)) return 'Time not recorded';
+      const total = minutes.reduce((sum, value) => sum + value, 0);
+      const hours = Math.floor(total / 60);
+      const remainder = total % 60;
+      return [hours ? `${hours} ${hours === 1 ? 'hour' : 'hours'}` : '', remainder ? `${remainder} min` : '']
+        .filter(Boolean).join(' ');
+    };
 
+    const items = document.createDocumentFragment();
     witnessList.forEach(witness => {
       const item = document.createElement('li');
       item.className = 'witnesses-today-item';
-      const disclosure = document.createElement('details');
-      disclosure.className = 'witness-chats-disclosure';
-      const title = document.createElement('summary');
-      const chatLabel = witness.chats === 1 ? 'chat' : 'chats';
-      title.textContent = `${witness.participants.join(', ')} - ${witness.chats} ${chatLabel} (${witness.country || 'Country not set'})`;
-      const team = document.createElement('span');
-      team.className = 'witnesses-today-team';
-      team.textContent = `Team: ${witness.team}`;
-      const chatList = document.createElement('ul');
-      chatList.className = 'witness-chats-list';
-      const loadingItem = document.createElement('li');
-      loadingItem.className = 'empty-state';
-      loadingItem.textContent = 'Expand to load chats from this witnessing group.';
-      chatList.appendChild(loadingItem);
-      disclosure.append(title, team, chatList);
-      disclosure.addEventListener('toggle', async () => {
-        if (!disclosure.open || disclosure.dataset.loaded === 'true') return;
-        chatList.innerHTML = '<li class="empty-state">Loading chats...</li>';
-        try {
-          const chats = await loadWitnessChats(witness.chatIds, startHours, endHours);
-          let reactions = [];
-          let reactionsUnavailable = false;
-          try {
-            reactions = await loadChatReactions(chats.map(chat => chat.id));
-          } catch (error) {
-            console.warn('Unable to load recent chat reactions:', error);
-            reactionsUnavailable = true;
-          }
-          chatList.innerHTML = '';
-          if (!chats.length) {
-            chatList.innerHTML = `<li class="empty-state">No chats found for this witnessing group in the ${isToday ? 'last 24 hours' : 'last 48-24 hours'}.</li>`;
-          } else {
-            chats.forEach(chat => {
-              const chatItem = document.createElement('li');
-              chatItem.className = 'log-item';
-              const tagsHtml = (chat.evangelists || []).map(participant => {
-                const name = getEvangelistName(participant);
-                return `
-                <span class="tag ${name === chat.authorName ? 'logged-by' : ''}">${escapeHtml(name)}</span>
-              `;
-              }).join('');
-              const photoUrl = typeof chat.photo === 'string' ? chat.photo.trim() : '';
-              const photoHtml = photoUrl && !['null', 'undefined'].includes(photoUrl.toLowerCase())
-                ? `<img src="${escapeHtml(photoUrl)}" alt="Conversation photo" class="log-photo" />`
-                : '';
-              chatItem.innerHTML = `
-                <div class="log-item-header">
-                  <span class="log-item-title">${escapeHtml(chat.name || 'Conversation')}</span>
-                  <span class="log-item-date">${escapeHtml(chat.date || '')}</span>
-                </div>
-                <div class="evangelist-tags">${tagsHtml}</div>
-                ${chat.location ? `<div class="log-item-location">${escapeHtml(chat.location)}</div>` : ''}
-                ${chat.church ? `<div class="log-item-location"><strong>Church:</strong> ${escapeHtml(chat.church)}</div>` : ''}
-                <div class="log-progress">
-                  <span class="progress-symbol" aria-hidden="true">${getProgressSymbol(chat.progress)}</span>
-                  <span class="progress-value">${escapeHtml(getProgressLabel(chat.progress))}</span>
-                </div>
-                ${photoHtml}
-                <p class="log-item-notes">${escapeHtml(chat.notes || 'No notes added.')}</p>
-                ${renderChatReactionControls(chat, reactions, reactionsUnavailable)}
-              `;
-              chatItem.setAttribute('role', 'button');
-              chatItem.tabIndex = 0;
-              chatItem.setAttribute('aria-label', `View details for ${chat.name || 'conversation'}`);
-              chatItem.addEventListener('click', event => {
-                if (event.target.closest('button, a, input, select, textarea')) return;
-                window.openChatDetails(chat.id, chat);
-              });
-              chatItem.addEventListener('keydown', event => {
-                if (event.target.closest('button, a, input, select, textarea')) return;
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.preventDefault();
-                  window.openChatDetails(chat.id, chat);
-                }
-              });
-              chatList.appendChild(chatItem);
-            });
-          }
-          disclosure.dataset.loaded = 'true';
-        } catch (error) {
-          console.warn('Unable to load witness chats:', error);
-          chatList.innerHTML = '<li class="empty-state">Chats are unavailable. Close and reopen to try again.</li>';
-        }
-      });
-      item.appendChild(disclosure);
-      list.appendChild(item);
+      const name = document.createElement('span');
+      name.className = 'witnesses-today-name';
+      name.textContent = witness.participants[0];
+      const duration = document.createElement('span');
+      duration.className = 'witnesses-today-duration';
+      duration.textContent = durationLabel(witness.chatIds);
+      const count = document.createElement('button');
+      count.type = 'button';
+      count.className = 'witnesses-today-chat-count';
+      count.textContent = `(${witness.chats} ${witness.chats === 1 ? 'chat' : 'chats'})`;
+      count.setAttribute('aria-label', `View ${witness.chats} ${witness.chats === 1 ? 'chat' : 'chats'} for ${witness.participants[0]}`);
+      count.addEventListener('click', () => showRecentWitnessChats({
+        name: witness.participants[0], chatIds: witness.chatIds
+      }, startHours, endHours, period));
+      item.append(name, duration, count);
+      items.appendChild(item);
     });
+    list.replaceChildren(items);
+    if (teamTotal) {
+      const chatTotal = allChatIds.length || witnessList.reduce((sum, witness) => sum + witness.chats, 0);
+      teamTotal.textContent = `Team total ${isToday ? 'today' : 'yesterday'} · ${durationLabel(allChatIds)} · ${chatTotal} ${chatTotal === 1 ? 'chat' : 'chats'}`;
+    }
+    return true;
   } catch (error) {
     console.warn('Unable to load recent witness activity:', error);
-    summary.textContent = `${title} (Unavailable)`;
-    list.innerHTML = '<li class="empty-state">Recent witness activity is unavailable. Please try again.</li>';
-  }
-}
-
-async function loadChatCalendarCounts() {
-  const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
-  if (!supabase) {
-    const counts = new Map();
-    getStoredArray('evangelism_logs').forEach(log => {
-      const date = String(log.createdAt || log.logDate || '').slice(0, 10);
-      if (!date) return;
-      const participants = normalizeWitnessNames(log.evangelists?.length
-        ? getEvangelistNames(log.evangelists) : [getChatAuthorName(log)]);
-      const matches = witnessTeamFilter === 'all-teams'
-        || (witnessTeamFilter === 'my-team' && log.groupName === getEffectiveGroupName())
-        || (witnessTeamFilter === 'me' && participants.some(name =>
-          [currentUser?.name, currentUser?.fullName].filter(Boolean)
-            .some(current => normalizeChatParticipant(current) === normalizeChatParticipant(name))));
-      if (matches) counts.set(date, (counts.get(date) || 0) + 1);
-    });
-    return counts;
-  }
-  const { data, error } = await supabase.rpc('chat_calendar_activity');
-  if (error) throw new Error(error.message);
-  const counts = new Map();
-  const currentGroup = getEffectiveGroupName();
-  const currentKeys = new Set([currentUser?.authUserId, currentUser?.name, currentUser?.fullName]
-    .filter(Boolean).map(value => String(value).trim().toLowerCase()));
-  (data || []).forEach(row => {
-    const participants = (row.evangelists || []).map(value => String(value).trim().toLowerCase());
-    const matches = witnessTeamFilter === 'all-teams'
-      || (witnessTeamFilter === 'my-team' && row.group_name === currentGroup)
-      || (witnessTeamFilter === 'me' && (currentKeys.has(String(row.author_id || '').toLowerCase())
-        || participants.some(value => currentKeys.has(value))));
-    if (matches) {
-      const date = String(row.chat_date);
-      counts.set(date, (counts.get(date) || 0) + 1);
+    if (!preserveActivity && witnessRenderVersions.get(period) === renderVersion) {
+      summary.textContent = `${title} (Unavailable)`;
+      list.innerHTML = '<li class="empty-state">Recent witness activity is unavailable. Please try again.</li>';
     }
-  });
-  return counts;
+    return false;
+  }
 }
 
-async function renderChatCalendar() {
+const refreshActivityButton = document.getElementById('refresh-activity');
+const activityUpdated = document.getElementById('activity-updated');
+let activityRefreshTimeout;
+refreshActivityButton.addEventListener('click', async () => {
+  if (refreshActivityButton.getAttribute('aria-disabled') === 'true') return;
+  clearTimeout(activityRefreshTimeout);
+  refreshActivityButton.setAttribute('aria-disabled', 'true');
+  activityUpdated.textContent = 'Refreshing activity…';
+  const results = await Promise.all([
+    renderWitnessesToday('today', { preserveActivity: true }),
+    renderWitnessesToday('yesterday', { preserveActivity: true })
+  ]);
+  const time = new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  activityUpdated.textContent = results.includes(false) ? 'Could not refresh activity.' : `Updated at ${time}`;
+  refreshActivityButton.removeAttribute('aria-disabled');
+  activityRefreshTimeout = setTimeout(() => { activityUpdated.textContent = ''; }, 5000);
+});
+
+const calendarDayPicker = document.getElementById('calendar-day-picker');
+let calendarDayRequest = 0;
+
+function calendarChatCount(count) {
+  return `${count} ${count === 1 ? 'chat' : 'chats'}`;
+}
+
+function groupCalendarChats(logs) {
+  const chatsByDate = new Map();
+  const seen = new Set();
+  const timezone = getBrowserTimezone();
+  for (const chat of logs) {
+    if (!isDashboardTeamVisible(chat.groupName) || chat.id == null || seen.has(String(chat.id))) continue;
+    const loggedDate = String(chat.date || chat.logDate || '').slice(0, 10);
+    const created = new Date(chat.createdAt || '');
+    const date = loggedDate || (Number.isFinite(created.getTime()) ? formatDateForTimezone(created, timezone) : '');
+    if (!date) continue;
+    seen.add(String(chat.id));
+    if (!chatsByDate.has(date)) chatsByDate.set(date, []);
+    chatsByDate.get(date).push(chat);
+  }
+  return chatsByDate;
+}
+
+function createCalendarChatRow(chat) {
+  const row = document.createElement('article');
+  row.className = 'calendar-chat-row';
+  const appendText = (tagName, className, text) => {
+    if (!text) return;
+    const element = document.createElement(tagName);
+    element.className = className;
+    element.textContent = text;
+    row.append(element);
+  };
+
+  const progress = chatProgressOptions.find(option => Number(option.dataset.chatProgressChoice) === Number(chat.progress))
+    || chatProgressOptions[0];
+  appendText('p', 'calendar-chat-progress', [
+    progress.querySelector('.chat-progress-option-icon').textContent,
+    progress.querySelector('.chat-progress-option-label').textContent,
+  ].join(' '));
+
+  const title = document.createElement('h3');
+  const details = document.createElement('button');
+  details.type = 'button';
+  details.className = 'calendar-chat-details';
+  details.textContent = chat.name || 'Conversation';
+  details.setAttribute('aria-label', `View details for ${details.textContent}`);
+  details.addEventListener('click', () => {
+    calendarDayPicker.close();
+    window.openChatDetails(chat.id, chat);
+  });
+  title.append(details);
+  row.append(title);
+
+  appendText('p', 'calendar-chat-meta', [formatChatTime(chat.chatTime), chat.location, chatLengthLabels.get(chat.chatDuration)].filter(Boolean).join(' · '));
+  const hearers = Number(chat.heardGospelCount) || 0;
+  const professions = Number(chat.professedCount) || 0;
+  appendText('p', 'calendar-chat-info', [
+    hearers && `${hearers} heard the gospel`,
+    professions && `${professions} professed faith`,
+  ].filter(Boolean).join(' · '));
+  const witnesses = getEvangelistNames(chat.evangelists).filter(Boolean);
+  if (witnesses.length) appendText('p', 'calendar-chat-info', 'With ' + witnesses.join(', '));
+  if (chat.church) appendText('p', 'calendar-chat-info', 'Church: ' + chat.church);
+  appendText('blockquote', 'calendar-chat-notes', chat.notes);
+
+  const photoUrl = typeof chat.photo === 'string' ? chat.photo.trim() : '';
+  if (photoUrl && !['null', 'undefined'].includes(photoUrl.toLowerCase())) {
+    const photo = document.createElement('img');
+    photo.className = 'calendar-chat-photo';
+    photo.src = photoUrl;
+    photo.alt = 'Conversation photo';
+    photo.loading = 'lazy';
+    row.append(photo);
+  }
+  const reactions = document.createElement('div');
+  row.append(reactions);
+  return { row, reactions };
+}
+
+async function showCalendarDayChats(dateLabel, chats) {
+  const request = ++calendarDayRequest;
+  const userId = currentUser?.authUserId;
+  const sorted = [...chats].sort((first, second) => String(second.chatTime || '').localeCompare(String(first.chatTime || ''))
+    || getLogCreatedAtTime(second) - getLogCreatedAtTime(first));
+  const rows = sorted.map(createCalendarChatRow);
+  document.getElementById('calendar-day-title').textContent = dateLabel;
+  document.getElementById('calendar-day-total').textContent = calendarChatCount(rows.length);
+  document.getElementById('calendar-day-chats').replaceChildren(...rows.map(({ row }) => row));
+  calendarDayPicker.scrollTop = 0;
+  calendarDayPicker.showModal();
+
+  let reactions = [];
+  let unavailable = false;
+  try {
+    reactions = await loadChatReactions(sorted.map(chat => chat.id));
+  } catch (error) {
+    console.warn('Unable to load calendar chat reactions:', error);
+    unavailable = true;
+  }
+  if (!calendarDayPicker.open || request !== calendarDayRequest || userId !== currentUser?.authUserId) return;
+  rows.forEach((entry, index) => {
+    entry.reactions.innerHTML = renderChatReactionControls(sorted[index], reactions, unavailable);
+  });
+}
+
+document.getElementById('close-calendar-day').addEventListener('click', () => calendarDayPicker.close());
+calendarDayPicker.addEventListener('close', () => {
+  if (document.querySelector('dialog:modal, .modal.active')) return;
+  document.querySelector('#chat-calendar-days [aria-pressed="true"]')?.focus({ preventScroll: true });
+});
+
+function renderChatCalendar(logs = getStoredArray('evangelism_logs')) {
   const monthButton = document.getElementById('chat-calendar-month');
   const days = document.getElementById('chat-calendar-days');
   if (!monthButton || !days) return;
-  monthButton.textContent = chatCalendarMonth.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
-  days.innerHTML = '';
-  for (let index = 0; index < chatCalendarMonth.getDay(); index += 1) days.appendChild(document.createElement('span'));
-  let counts;
-  try {
-    counts = await loadChatCalendarCounts();
-  } catch (error) {
-    console.warn('Unable to load chat calendar:', error);
-    counts = new Map();
-  }
-  const nextMonth = new Date(chatCalendarMonth.getFullYear(), chatCalendarMonth.getMonth() + 1, 1);
-  for (let date = new Date(chatCalendarMonth); date < nextMonth; date.setDate(date.getDate() + 1)) {
+  const month = new Date(chatCalendarMonth);
+  const chatsByDate = groupCalendarChats(logs);
+  const focusedDate = days.contains(document.activeElement) ? document.activeElement.dataset.date : '';
+  const today = formatDateForTimezone(new Date(), getBrowserTimezone());
+  const nextMonth = new Date(month.getFullYear(), month.getMonth() + 1, 1);
+  const fragment = document.createDocumentFragment();
+  for (let index = 0; index < month.getDay(); index += 1) fragment.appendChild(document.createElement('span'));
+  for (let date = new Date(month); date < nextMonth; date.setDate(date.getDate() + 1)) {
     const key = formatDateForTimezone(date, getBrowserTimezone());
-    const count = counts.get(key) || 0;
+    const chats = chatsByDate.get(key) || [];
+    const count = chats.length;
     const button = document.createElement('button');
     button.type = 'button';
     button.className = `calendar-day${count ? ' active' : ''}`;
-    button.setAttribute('aria-label', `${date.toLocaleDateString(undefined, { dateStyle: 'full' })}, ${count} chat${count === 1 ? '' : 's'}`);
-    button.innerHTML = `<span class="calendar-day-number">${date.getDate()}</span>${count ? `<span class="calendar-day-mark">• ${count}</span>` : ''}`;
-    days.appendChild(button);
+    const dateLabel = date.toLocaleDateString(undefined, { dateStyle: 'full' });
+    button.dataset.date = key;
+    button.setAttribute('aria-label', `${dateLabel}, ${calendarChatCount(count)}`);
+    if (key === today) button.setAttribute('aria-current', 'date');
+    button.innerHTML = `<span class="calendar-day-number">${date.getDate()}</span>`;
+    if (count) {
+      button.insertAdjacentHTML('beforeend', `<span class="calendar-day-mark" aria-hidden="true">• ${count}</span>`);
+      button.setAttribute('aria-pressed', String(key === selectedChatCalendarDate));
+      button.setAttribute('aria-haspopup', 'dialog');
+      button.addEventListener('click', () => {
+        selectedChatCalendarDate = key;
+        days.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
+        button.setAttribute('aria-pressed', 'true');
+        void showCalendarDayChats(dateLabel, chats);
+      });
+    } else {
+      button.setAttribute('aria-disabled', 'true');
+      button.tabIndex = -1;
+    }
+    fragment.appendChild(button);
   }
+  monthButton.textContent = month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  days.replaceChildren(fragment);
+  if (focusedDate) days.querySelector(`[data-date="${focusedDate}"][aria-haspopup="dialog"]`)?.focus({ preventScroll: true });
 }
 
 document.getElementById('previous-chat-month')?.addEventListener('click', () => {
   chatCalendarMonth = new Date(chatCalendarMonth.getFullYear(), chatCalendarMonth.getMonth() - 1, 1);
-  void renderChatCalendar();
+  renderChatCalendar();
 });
 document.getElementById('next-chat-month')?.addEventListener('click', () => {
   chatCalendarMonth = new Date(chatCalendarMonth.getFullYear(), chatCalendarMonth.getMonth() + 1, 1);
-  void renderChatCalendar();
+  renderChatCalendar();
 });
 document.getElementById('chat-calendar-month')?.addEventListener('click', () => {
   const today = new Date();
   chatCalendarMonth = new Date(today.getFullYear(), today.getMonth(), 1);
-  void renderChatCalendar();
+  renderChatCalendar();
 });
+
+const achievementReactionChoices = [
+  { emoji: '👍', name: 'Thumbs up' },
+  { emoji: '❤️', name: 'Heart' },
+  { emoji: '🙌', name: 'Raised hands' },
+  { emoji: '🔥', name: 'Fire' },
+  { emoji: '🙏', name: 'Prayer' }
+];
+const defaultAchievementCount = 5;
+let showAllAchievements = false;
+let activeAchievementForReaction = null;
+let achievementReactionRecords = new Map();
+let achievementReactionViews = new Map();
+const pendingAchievementReactions = new Set();
+let achievementReactionRevision = 0;
+let achievementRenderVersion = 0;
+
+function achievementDateKey(log) {
+  const value = String(log.date || log.createdAt || '').slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : '';
+}
+
+function achievementAgeDays(dayKey) {
+  if (!dayKey) return Infinity;
+  const todayKey = formatDateForTimezone(new Date(), getBrowserTimezone());
+  const [todayYear, todayMonth, todayDay] = todayKey.split('-').map(Number);
+  const [year, month, day] = dayKey.split('-').map(Number);
+  return Math.floor((Date.UTC(todayYear, todayMonth - 1, todayDay)
+    - Date.UTC(year, month - 1, day)) / 86400000);
+}
+
+function achievementDateLabel(dayKey) {
+  const age = achievementAgeDays(dayKey);
+  if (age === 0) return 'Today';
+  if (age === 1) return 'Yesterday';
+  if (age >= 2 && age <= 6) return `${age} days ago`;
+  const [year, month, day] = dayKey.split('-').map(Number);
+  return new Date(year, month - 1, day).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function getAchievementGroupId(log) {
+  if (log.groupId) return String(log.groupId);
+  const ids = JSON.parse(localStorage.getItem('evangelism_group_ids') || '{}');
+  return String(ids[log.groupName] || '');
+}
+
+function chatCreditsMember(log, member) {
+  const needles = [member.authUserId, member.name, member.fullName]
+    .filter(Boolean).map(value => String(value).trim().toLowerCase());
+  const credited = [log.authorId, log.authorName, ...(log.evangelists || []), ...getEvangelistNames(log.evangelists || [])]
+    .filter(Boolean).map(value => String(value).trim().toLowerCase());
+  return needles.some(needle => credited.includes(needle));
+}
+
+function createAchievement({ id, type, groupId, teamName, actorId = '', actorName = '', title, detail, dateKey }) {
+  if (!dateKey || achievementAgeDays(dateKey) < 0 || achievementAgeDays(dateKey) > 30) return null;
+  return {
+    id,
+    type,
+    groupId,
+    teamName,
+    actorId,
+    actorName,
+    title,
+    detail: `${detail} · ${achievementDateLabel(dateKey)}`,
+    dateKey,
+    at: `${dateKey}T12:00:00.000Z`
+  };
+}
+
+function buildDashboardAchievements(logs, members) {
+  const visibleLogs = logs.filter(log => isDashboardTeamVisible(log.groupName) && achievementDateKey(log))
+    .sort((first, second) => achievementDateKey(first).localeCompare(achievementDateKey(second))
+      || String(first.createdAt || '').localeCompare(String(second.createdAt || '')));
+  const achievements = [];
+  const personalMilestones = [25, 100, 500];
+  const streakMilestones = [7, 14];
+
+  members.filter(member => member.authUserId).forEach(member => {
+    const creditedLogs = visibleLogs.filter(log => chatCreditsMember(log, member));
+    if (!creditedLogs.length) return;
+    const actorName = member.name || member.fullName || 'A teammate';
+    const firstLog = creditedLogs[0];
+    const first = createAchievement({
+      id: `personal:first:${member.authUserId}`,
+      type: 'personal',
+      groupId: getAchievementGroupId(firstLog),
+      teamName: firstLog.groupName,
+      actorId: member.authUserId,
+      actorName,
+      title: `${actorName} logged their first conversation`,
+      detail: 'First chat',
+      dateKey: achievementDateKey(firstLog)
+    });
+    if (first) achievements.push(first);
+
+    personalMilestones.forEach(target => {
+      if (creditedLogs.length < target) return;
+      const milestoneLog = creditedLogs[target - 1];
+      const item = createAchievement({
+        id: `personal:count:${member.authUserId}:${target}`,
+        type: 'personal',
+        groupId: getAchievementGroupId(milestoneLog),
+        teamName: milestoneLog.groupName,
+        actorId: member.authUserId,
+        actorName,
+        title: `${actorName} reached ${target} conversations`,
+        detail: 'Personal milestone',
+        dateKey: achievementDateKey(milestoneLog)
+      });
+      if (item) achievements.push(item);
+    });
+
+    const uniqueDays = [...new Set(creditedLogs.map(achievementDateKey))].sort();
+    let streak = 0;
+    let priorDate = '';
+    uniqueDays.forEach(dayKey => {
+      const current = new Date(`${dayKey}T00:00:00Z`);
+      const previous = priorDate ? new Date(`${priorDate}T00:00:00Z`) : null;
+      streak = previous && (current.getTime() - previous.getTime()) === 86400000 ? streak + 1 : 1;
+      priorDate = dayKey;
+      if (!streakMilestones.includes(streak)) return;
+      const item = createAchievement({
+        id: `personal:streak:${member.authUserId}:${streak}:${dayKey}`,
+        type: 'personal',
+        groupId: getAchievementGroupId(creditedLogs.find(log => achievementDateKey(log) === dayKey)),
+        teamName: '',
+        actorId: member.authUserId,
+        actorName,
+        title: `${actorName} reached a ${streak}-day witnessing streak`,
+        detail: 'Personal milestone',
+        dateKey: dayKey
+      });
+      if (item) achievements.push(item);
+    });
+  });
+
+  const logsByTeam = new Map();
+  visibleLogs.forEach(log => {
+    const teamName = String(log.groupName || '');
+    if (!teamName) return;
+    if (!logsByTeam.has(teamName)) logsByTeam.set(teamName, []);
+    logsByTeam.get(teamName).push(log);
+  });
+
+  logsByTeam.forEach((teamLogs, teamName) => {
+    const groupId = getAchievementGroupId(teamLogs[0]);
+    [100, 500].forEach(target => {
+      if (teamLogs.length < target) return;
+      const milestoneLog = teamLogs[target - 1];
+      const item = createAchievement({
+        id: `team:count:${groupId || teamName}:${target}`,
+        type: 'team', groupId, teamName,
+        title: `${teamName} reached ${target} conversations`,
+        detail: 'Team milestone',
+        dateKey: achievementDateKey(milestoneLog)
+      });
+      if (item) achievements.push(item);
+    });
+
+    const chatsByDate = new Map();
+    teamLogs.forEach(log => {
+      const dayKey = achievementDateKey(log);
+      chatsByDate.set(dayKey, (chatsByDate.get(dayKey) || 0) + 1);
+    });
+    let record = 0;
+    [...chatsByDate.entries()].sort(([first], [second]) => first.localeCompare(second)).forEach(([dayKey, count]) => {
+      if (count <= record) return;
+      record = count;
+      const item = createAchievement({
+        id: `team:record:${groupId || teamName}:${dayKey}`,
+        type: 'team', groupId, teamName,
+        title: `${teamName} set a new daily record`,
+        detail: `${count} conversations`,
+        dateKey: dayKey
+      });
+      if (item) achievements.push(item);
+    });
+  });
+
+  return achievements.sort((first, second) => second.at.localeCompare(first.at)
+    || first.title.localeCompare(second.title));
+}
+
+async function loadAchievementReactions(achievements) {
+  const records = new Map();
+  if (!achievements.length) return records;
+  const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
+  if (!supabase) {
+    const local = JSON.parse(localStorage.getItem('tracking_achievement_reactions') || '{}');
+    achievements.forEach(item => { records.set(item.id, Array.isArray(local[item.id]) ? local[item.id] : []); });
+    return records;
+  }
+  const { data, error } = await supabase
+    .from('achievement_reactions')
+    .select('achievement_id, user_id, emoji')
+    .in('achievement_id', achievements.map(item => item.id));
+  if (error) throw new Error(error.message);
+  (data || []).forEach(record => {
+    if (!records.has(record.achievement_id)) records.set(record.achievement_id, []);
+    records.get(record.achievement_id).push({ userId: record.user_id, emoji: record.emoji });
+  });
+  return records;
+}
+
+function achievementReactionKey(achievementId, userId, emoji) {
+  return JSON.stringify([achievementId, userId, emoji]);
+}
+
+function setDisplayedAchievementReaction(achievementId, userId, emoji, selected) {
+  const records = achievementReactionRecords.get(achievementId) || [];
+  const next = records.filter(record => record.userId !== userId || record.emoji !== emoji);
+  if (selected) next.push({ userId, emoji });
+  achievementReactionRecords.set(achievementId, next);
+  achievementReactionRevision++;
+}
+
+function updateAchievementReactionView(achievementId, { repaint = false, errorMessage } = {}) {
+  const view = achievementReactionViews.get(achievementId);
+  if (view) {
+    if (repaint) view.paint();
+    if (errorMessage !== undefined) view.error.textContent = errorMessage;
+  }
+  const dialog = document.getElementById('achievement-reaction-picker');
+  if (!dialog?.open || activeAchievementForReaction?.id !== achievementId) return;
+  const records = achievementReactionRecords.get(achievementId) || [];
+  const userId = currentUser?.authUserId;
+  dialog.querySelectorAll('.achievement-reaction-choice').forEach(button => {
+    const emoji = button.dataset.emoji;
+    button.setAttribute('aria-pressed', String(records.some(record => record.userId === userId && record.emoji === emoji)));
+    button.setAttribute('aria-busy', String(pendingAchievementReactions.has(achievementReactionKey(achievementId, userId, emoji))));
+  });
+  if (errorMessage !== undefined) document.getElementById('achievement-reaction-status').textContent = errorMessage;
+}
+
+async function toggleAchievementReaction(achievement, emoji) {
+  const userId = currentUser?.authUserId;
+  if (!userId || !achievement.groupId) return false;
+  const achievementId = achievement.id;
+  const key = achievementReactionKey(achievementId, userId, emoji);
+  if (pendingAchievementReactions.has(key)) return false;
+  const current = achievementReactionRecords.get(achievementId) || [];
+  const existing = current.some(record => record.userId === userId && record.emoji === emoji);
+  pendingAchievementReactions.add(key);
+  setDisplayedAchievementReaction(achievementId, userId, emoji, !existing);
+  updateAchievementReactionView(achievementId, { repaint: true, errorMessage: '' });
+  let errorMessage;
+  try {
+    const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
+    if (supabase) {
+      const request = supabase.from('achievement_reactions');
+      const result = existing
+        ? await request.delete().eq('achievement_id', achievementId).eq('user_id', userId).eq('emoji', emoji)
+        : await request.insert([{ achievement_id: achievementId, user_id: userId, emoji }]);
+      if (result.error && (existing || result.error.code !== '23505')) throw result.error;
+    } else {
+      const local = JSON.parse(localStorage.getItem('tracking_achievement_reactions') || '{}');
+      const next = (local[achievementId] || []).filter(record => record.userId !== userId || record.emoji !== emoji);
+      if (!existing) next.push({ userId, emoji });
+      local[achievementId] = next;
+      localStorage.setItem('tracking_achievement_reactions', JSON.stringify(local));
+    }
+  } catch (error) {
+    console.warn('Unable to save achievement reaction:', error.message);
+    errorMessage = 'Could not save that reaction. Please try again.';
+    if (currentUser?.authUserId === userId) setDisplayedAchievementReaction(achievementId, userId, emoji, existing);
+  } finally {
+    pendingAchievementReactions.delete(key);
+    achievementReactionRevision++;
+    if (currentUser?.authUserId === userId) {
+      updateAchievementReactionView(achievementId, { repaint: Boolean(errorMessage), errorMessage });
+    }
+  }
+  return !errorMessage;
+}
+
+function openAchievementReactionPicker(achievement) {
+  const dialog = document.getElementById('achievement-reaction-picker');
+  const options = document.getElementById('achievement-reaction-options');
+  if (!dialog || !options) return;
+  activeAchievementForReaction = achievement;
+  dialog.setAttribute('aria-label', `React to: ${achievement.title}`);
+  options.replaceChildren(...achievementReactionChoices.map(choice => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'achievement-reaction-choice';
+    button.dataset.emoji = choice.emoji;
+    button.textContent = choice.emoji;
+    button.setAttribute('aria-label', choice.name);
+    button.setAttribute('title', choice.name);
+    button.addEventListener('click', () => { void toggleAchievementReaction(achievement, choice.emoji); });
+    return button;
+  }));
+  if (!dialog.open) dialog.showModal();
+  updateAchievementReactionView(achievement.id, { errorMessage: '' });
+}
+
+function renderAchievementCard(achievement, members, reactionViews) {
+  const card = document.createElement('article');
+  card.className = 'achievement';
+  const summary = document.createElement('div');
+  summary.className = 'achievement-summary';
+  const title = document.createElement('h4');
+  const trigger = document.createElement('button');
+  trigger.type = 'button';
+  trigger.className = 'achievement-trigger';
+  const boldName = achievement.actorName || achievement.teamName;
+  if (boldName && achievement.title.startsWith(boldName)) {
+    const name = document.createElement('strong');
+    name.textContent = boldName;
+    trigger.append(name, document.createTextNode(achievement.title.slice(boldName.length)));
+  } else {
+    trigger.textContent = achievement.title;
+  }
+  trigger.setAttribute('aria-label', `React to: ${achievement.title}`);
+  trigger.addEventListener('click', () => openAchievementReactionPicker(achievement));
+  title.appendChild(trigger);
+  const detail = document.createElement('p');
+  detail.textContent = achievement.detail;
+  summary.append(title, detail);
+
+  const chips = document.createElement('div');
+  chips.className = 'reaction-chips reaction-stack';
+  chips.setAttribute('role', 'group');
+  const total = document.createElement('span');
+  total.className = 'reaction-stack-total';
+  total.setAttribute('aria-hidden', 'true');
+  const error = document.createElement('p');
+  error.className = 'achievement-reaction-error';
+  error.setAttribute('role', 'status');
+  function paint() {
+    const focusedEmoji = chips.contains(document.activeElement) ? document.activeElement.dataset.emoji : '';
+    const reactions = achievementReactionRecords.get(achievement.id) || [];
+    const buttons = [];
+    let reactionTotal = 0;
+    achievementReactionChoices.forEach(choice => {
+      const matching = reactions.filter(record => record.emoji === choice.emoji);
+      if (!matching.length) return;
+      reactionTotal += matching.length;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'reaction-stack-button';
+      button.dataset.emoji = choice.emoji;
+      const reacted = matching.some(record => record.userId === currentUser?.authUserId);
+      const names = matching.map(record => {
+        if (record.userId === currentUser?.authUserId) return `${currentUser.name} (you)`;
+        return members.find(member => String(member.authUserId) === String(record.userId))?.name || 'A teammate';
+      });
+      const glyph = document.createElement('span');
+      glyph.textContent = choice.emoji;
+      glyph.setAttribute('aria-hidden', 'true');
+      button.append(glyph);
+      button.title = `${formatReactionCount(matching.length)} · ${names.join(', ')}`;
+      button.setAttribute('aria-label', `${choice.name}: ${formatReactionCount(matching.length)}${reacted ? '. Remove your reaction' : ''}. ${names.join(', ')}`);
+      button.setAttribute('aria-pressed', String(reacted));
+      button.addEventListener('click', () => { void toggleAchievementReaction(achievement, choice.emoji); });
+      buttons.push(button);
+    });
+    chips.replaceChildren(...buttons);
+    if (reactionTotal) {
+      total.textContent = String(reactionTotal);
+      chips.setAttribute('aria-label', `${formatReactionCount(reactionTotal)} total`);
+      chips.append(total);
+    }
+    if (focusedEmoji) (buttons.find(button => button.dataset.emoji === focusedEmoji) || trigger).focus({ preventScroll: true });
+  }
+  summary.append(error);
+  card.append(summary, chips);
+  reactionViews.set(achievement.id, { paint, error });
+  paint();
+  return card;
+}
 
 async function renderTeamAchievements() {
   const list = document.getElementById('team-achievements-list');
   if (!list) return;
+  const renderVersion = ++achievementRenderVersion;
+  const user = currentUser;
   try {
-    const counts = await loadChatCalendarCounts();
-    const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
-    list.innerHTML = total
-      ? `<li class="log-item"><strong>${total} team chat${total === 1 ? '' : 's'}</strong><span class="subtitle">Recorded across all teams in the calendar</span></li>`
-      : '<li class="empty-state">No team achievements recorded yet.</li>';
-  } catch {
-    list.innerHTML = '<li class="empty-state">Team achievements are unavailable right now.</li>';
+    const [logs, members] = await Promise.all([loadChatLogsFromSupabase(), loadTeamDataFromSupabase()]);
+    const achievements = buildDashboardAchievements(logs, members);
+    const reactionRevision = achievementReactionRevision;
+    const reactions = await loadAchievementReactions(achievements);
+    if (renderVersion !== achievementRenderVersion || currentUser !== user) return;
+    // A read started during a save can return before the optimistic change reaches the server.
+    if (reactionRevision === achievementReactionRevision && pendingAchievementReactions.size === 0) {
+      achievementReactionRecords = reactions;
+    }
+    const reactionViews = new Map();
+    if (!achievements.length) {
+      list.innerHTML = '<p class="empty-state">Your team achievements will show up here as you make progress together.</p>';
+    } else {
+      const limit = showAllAchievements ? achievements.length : defaultAchievementCount;
+      list.replaceChildren(...achievements.slice(0, limit).map(item => renderAchievementCard(item, members, reactionViews)));
+    }
+    achievementReactionViews = reactionViews;
+    const more = document.getElementById('more-achievements');
+    const fewer = document.getElementById('fewer-achievements');
+    if (more) more.hidden = achievements.length <= defaultAchievementCount || showAllAchievements;
+    if (fewer) fewer.hidden = !showAllAchievements || achievements.length <= defaultAchievementCount;
+  } catch (error) {
+    if (renderVersion !== achievementRenderVersion || currentUser !== user) return;
+    console.warn('Unable to load team achievements:', error);
+    achievementReactionViews.clear();
+    list.innerHTML = '<p class="empty-state">Team achievements are unavailable right now.</p>';
   }
 }
+
+document.getElementById('more-achievements')?.addEventListener('click', () => {
+  showAllAchievements = true;
+  void renderTeamAchievements();
+});
+document.getElementById('fewer-achievements')?.addEventListener('click', () => {
+  showAllAchievements = false;
+  void renderTeamAchievements();
+});
 
 window.prefillAppointDirector = function(groupName) {
   const groupInput = document.getElementById('group-name');

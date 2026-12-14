@@ -32,6 +32,12 @@ The function uses the Supabase service role key available in the Edge Function e
 
 The app uses localStorage as a fallback when Supabase is unavailable.
 
+## Build the prototype
+
+Run `node scripts/build-prototype.mjs` to prepare the publishable site in `dist/`. Publish that directory for the GoWitness test build. The script writes the build time into the Home footer in America/Detroit time. Refreshing an already published build keeps its timestamp.
+
+For a staging push that serves the tracked HTML directly, run `node scripts/build-prototype.mjs --stamp-source` immediately before committing the release. This writes the release preparation time to `index.html` and requires no manual date edit.
+
 ## Optional update changelog
 
 Edit `release-notes.js` when preparing a release that should show an announcement. Set `version` to a new unique value and put each included change in the `changes` array; all entries appear together in one dialog the next time each signed-in account opens the app. The dialog is shown once per account for that version. For example:
