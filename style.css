@@ -4313,6 +4313,11 @@ select option { background: var(--bg-elevated); color: var(--text-primary); }
 #home-team-filter-dialog h2 { margin: 0; font-size: 1.1rem; }
 #home-team-filter-dialog > .subtitle { margin: .3rem 0 .55rem; font-size: .86rem; }
 :root[data-theme="source"] #home-team-filter-dialog { box-shadow: 0 12px 36px rgba(19, 40, 32, .18); }
+#blocked-chat-notice { width: min(calc(100% - 1.5rem), 24rem); padding: 1rem; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); color: var(--text-primary); box-shadow: 0 12px 36px rgba(0, 0, 0, .24); }
+#blocked-chat-notice h2 { margin: 0; font-size: 1.1rem; }
+#blocked-chat-notice .form-actions { display: flex; justify-content: flex-end; margin-top: .85rem; }
+#blocked-chat-notice .btn { width: auto; min-width: 6rem; }
+:root[data-theme="source"] #blocked-chat-notice { box-shadow: 0 12px 36px rgba(19, 40, 32, .18); }
 :root[data-theme="source"] #home-team-filter-dialog .chat-date-time-actions { position: sticky; bottom: 0; padding-top: .45rem; background: var(--bg-surface); }
 :root[data-theme="source"] #home-dashboard-content .chat-calendar-card .calendar-controls { grid-template-columns: 44px minmax(0, 1fr) 44px; gap: .35rem; margin-bottom: .2rem; }
 :root[data-theme="source"] #home-dashboard-content .chat-calendar-card .calendar-controls .btn {

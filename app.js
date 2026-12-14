@@ -1,3 +1,45 @@
+const blockedTerms = [
+  'fuck', 'fucking', 'fucked', 'fucker', 'motherfucker', 'shit', 'bullshit',
+  'shitty', 'asshole', 'bitch', 'bastard', 'dickhead', 'goddamn', 'damn',
+  'cunt', 'prick', 'douchebag', 'piss', 'pissed', 'bullshitting', 'dumbass',
+  'jackass', 'dipshit', 'shithead', 'fuck off',
+  'blowjob', 'handjob', 'rimjob', 'deepthroat', 'sexting', 'sextape',
+  'send nudes', 'nude pics', 'fuck me', 'finger me', 'suck my dick',
+  'jerk off', 'jack off', 'cumshot', 'gangbang',
+  'send me nudes', 'show me your tits', 'send a dick pic', 'send a nude pic',
+  'blow job', 'hand job', 'rim job', 'sex tape', 'deep throat',
+  'mother fucker', 'bull shit', 'ass hole', 'dick head', 'god damn', 'douche bag',
+  'dumb ass', 'jack ass', 'dip shit', 'shit head', 'cum shot', 'gang bang',
+];
+const blockedExpressions = blockedTerms.map((term) => {
+  const words = term.split(' ');
+  const final = words.pop();
+  // Some plurals change the ending rather than appending a single s.
+  const ending = final.endsWith('y') ? '(?:' + final + '|' + final.slice(0, -1) + 'ies)' : final + '(?:es|s)?';
+  return new RegExp('(?:^| )' + [...words, ending].join(' ') + '(?= |$)', 'u');
+});
+
+function containsBlockedText(value) {
+  const words = value.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '').match(/[\p{L}\p{N}]+/gu) ?? [];
+  const text = words.join(' ');
+  const joinedLetters = text.replace(/(?:^| )\p{L}(?: \p{L})+(?= |$)/gu, (run) =>
+    (run.startsWith(' ') ? ' ' : '') + run.replaceAll(' ', ''));
+  return blockedExpressions.some((expression) => expression.test(text) || expression.test(joinedLetters));
+}
+
+function firstBlockedChatField(form) {
+  return [...form.querySelectorAll('input[type="text"], textarea')]
+    .find((field) => containsBlockedText(field.value));
+}
+
+function showBlockedChatNotice(field) {
+  const dialog = document.getElementById('blocked-chat-notice');
+  dialog.addEventListener('close', () => {
+    if (field.getClientRects().length) field.focus();
+  }, { once: true });
+  if (!dialog.open) dialog.showModal();
+}
+
 // Keep keyboard focus visible without drawing a ring after a pointer click.
 document.addEventListener('pointerdown', () => {
   document.documentElement.setAttribute('data-pointer-focus', '');
@@ -3158,7 +3200,6 @@ document.getElementById('profile-form')?.addEventListener('submit', async event 
   const fullName = [firstName, lastName].filter(Boolean).join(' ');
   saveButton.disabled = true;
   try {
-    const { containsBlockedText } = await import('./text-validation.mjs');
     if (containsBlockedText(church) || containsBlockedText(profile.church)) {
       status.textContent = 'Church: Remove the blocked word or phrase.';
       churchField.setAttribute('aria-invalid', 'true');
@@ -3686,6 +3727,11 @@ document.addEventListener('click', (event) => {
 
 document.getElementById('tracker-form').addEventListener('submit', async (e) => {
   e.preventDefault();
+  const blockedField = firstBlockedChatField(e.currentTarget);
+  if (blockedField) {
+    showBlockedChatNotice(blockedField);
+    return;
+  }
   const saveAndContinue = e.submitter?.value === 'another';
 
   await refreshChatDateDefault();
@@ -4389,6 +4435,11 @@ document.getElementById('close-modal-btn').addEventListener('click', () => {
 
 document.getElementById('edit-tracker-form').addEventListener('submit', async (e) => {
   e.preventDefault();
+  const blockedField = firstBlockedChatField(e.currentTarget);
+  if (blockedField) {
+    showBlockedChatNotice(blockedField);
+    return;
+  }
   const logId = String(document.getElementById('edit-log-id').value);
   const logs = JSON.parse(localStorage.getItem('evangelism_logs') || '[]');
   const index = logs.findIndex(l => String(l.id) === logId);
@@ -4845,7 +4896,6 @@ eventForm.addEventListener('submit', async e => {
   submit.disabled = true;
   document.getElementById('cancel-event-form').disabled = true;
   try {
-    const { containsBlockedText } = await import('./text-validation.mjs');
     if (!eventDraftIsCurrent(draft)) return;
     const text = {};
     for (const name of ['title', 'location', 'address', 'description', 'instructions']) {
