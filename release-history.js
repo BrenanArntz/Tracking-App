@@ -10,6 +10,19 @@ const updateVersions = {
 
 // Record shipped changes newest first. A new release on the same day can supply its own version.
 const updateEntries = [
+  ["2026-12-14", "Use regular-weight text for the display name and join date on Account."],
+  ["2026-12-14", "Find Owner Operations at the bottom of System Admin."],
+  ["2026-12-14", "Create an outing for your primary team or choose which teams to invite."],
+  ["2026-12-14", "See an outing’s time zone when it differs from yours."],
+  ["2026-12-14", "Use icons to cycle through themes and see lighter witness counts on Home."],
+  ["2026-12-14", "Open the chat editor from titles you can edit, with single-chat deletion for submitters and authorized team leaders."],
+  ["2026-12-14", "Cycle through Light, Dark, and Classic Dark. GoWitness remembers each account’s selection on this browser."],
+  ["2026-12-14", "Simplify the empty witnessing summary on Home."],
+  ["2026-12-14", "Make Home achievement descriptions easier to read."],
+  ["2026-12-14", "Use a softer green for + Chat in dark mode."],
+  ["2026-12-14", "Use the same layouts and controls in light and dark mode, and align Events with the rest of the app."],
+  ["2026-12-14", "See shared outings and team RSVPs in Events, with a status while your response waits to sync."],
+  ["2026-12-14", "See the GoWitness wordmark on sign-in and read update announcements on a phone with Continue always in reach."],
   ["2026-12-14", "Open any date with chats on the Home calendar to see that day’s conversations."],
   ["2026-12-14", "Reduce the size of the GoWitness wordmark in the header."],
   ["2026-12-14", "Scan reactions as an emoji stack with one total."],
