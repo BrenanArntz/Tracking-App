@@ -315,6 +315,7 @@ let eventAudienceCatalog = null;
 let eventCalendarTimezone = null;
 let dashboardSelectedTeams = null;
 let dashboardAvailableTeams = [];
+let dashboardPinnedTeamName = null;
 let logScopeFilter = 'all-teams';
 let chatCalendarMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 let selectedChatCalendarDate = '';
@@ -465,6 +466,8 @@ function initializeDashboardTeamFilter() {
     .filter(name => name && name !== 'System')
     .sort((first, second) => first.localeCompare(second));
   dashboardAvailableTeams = [...new Set(available)];
+  const primaryTeam = currentUser?.primaryTeamName || getEffectiveGroupName();
+  dashboardPinnedTeamName = dashboardAvailableTeams.includes(primaryTeam) ? primaryTeam : null;
 
   let savedSelection = null;
   try {
@@ -480,7 +483,6 @@ function initializeDashboardTeamFilter() {
   if (savedSelection !== null && savedSelection.length) {
     dashboardSelectedTeams = savedSelection;
   } else {
-    const primaryTeam = currentUser?.primaryTeamName || getEffectiveGroupName();
     dashboardSelectedTeams = primaryTeam && dashboardAvailableTeams.includes(primaryTeam)
       ? [primaryTeam]
       : dashboardAvailableTeams;
@@ -492,17 +494,29 @@ function renderHomeTeamFilterOptions() {
   const options = document.getElementById('home-team-filter-options');
   if (!options) return;
   const selected = new Set(getDashboardTeamSelection());
-  options.replaceChildren(...dashboardAvailableTeams.map((teamName, index) => {
+  const orderedTeams = dashboardPinnedTeamName
+    ? [dashboardPinnedTeamName, ...dashboardAvailableTeams.filter(name => name !== dashboardPinnedTeamName)]
+    : dashboardAvailableTeams;
+  options.replaceChildren(...orderedTeams.map((teamName, index) => {
     const label = document.createElement('label');
     label.className = 'home-team-filter-option';
+    const isPinned = teamName === dashboardPinnedTeamName;
+    if (isPinned) label.classList.add('home-team-filter-option-pinned');
     const checkbox = document.createElement('input');
     checkbox.type = 'checkbox';
     checkbox.value = teamName;
     checkbox.checked = selected.has(teamName);
     checkbox.id = `home-team-filter-${index}`;
     const text = document.createElement('span');
+    text.className = 'home-team-filter-option-name';
     text.textContent = teamName;
     label.append(checkbox, text);
+    if (isPinned) {
+      const pinnedLabel = document.createElement('span');
+      pinnedLabel.className = 'home-team-filter-pinned-label';
+      pinnedLabel.textContent = 'Your team';
+      label.appendChild(pinnedLabel);
+    }
     return label;
   }));
   if (!dashboardAvailableTeams.length) {
@@ -510,8 +524,39 @@ function renderHomeTeamFilterOptions() {
     empty.className = 'empty-state';
     empty.textContent = 'No teams are available yet.';
     options.appendChild(empty);
+    return;
   }
+  const noResults = document.createElement('p');
+  noResults.id = 'home-team-filter-no-results';
+  noResults.className = 'empty-state';
+  noResults.textContent = dashboardPinnedTeamName
+    ? 'No other teams match your search.'
+    : 'No teams match your search.';
+  noResults.hidden = true;
+  options.appendChild(noResults);
+  const search = document.getElementById('home-team-filter-search');
+  if (search) search.value = '';
+  filterHomeTeamFilterOptions();
 }
+
+function filterHomeTeamFilterOptions() {
+  const search = document.getElementById('home-team-filter-search');
+  const query = search?.value.trim().toLocaleLowerCase() || '';
+  const options = document.getElementById('home-team-filter-options');
+  if (!options) return;
+  let hasOtherMatches = false;
+  options.querySelectorAll('.home-team-filter-option').forEach(label => {
+    const pinned = label.classList.contains('home-team-filter-option-pinned');
+    const name = label.querySelector('.home-team-filter-option-name')?.textContent || '';
+    const matches = pinned || name.toLocaleLowerCase().includes(query);
+    label.hidden = !matches;
+    if (!pinned && matches) hasOtherMatches = true;
+  });
+  const noResults = document.getElementById('home-team-filter-no-results');
+  if (noResults) noResults.hidden = !query || hasOtherMatches;
+}
+
+document.getElementById('home-team-filter-search')?.addEventListener('input', filterHomeTeamFilterOptions);
 
 async function openHomeTeamFilter() {
   const dialog = homeTeamFilterDialog;
@@ -3087,8 +3132,6 @@ function renderAccountReminderOffsets() {
 function renderAccountTab() {
   if (!currentUser) return;
   const titleEl = document.getElementById('account-profile-title');
-  const usernameEl = document.getElementById('account-username');
-  const displayNameEl = document.getElementById('account-display-name');
   const memberSinceEl = document.getElementById('account-member-since');
   const summaryEl = document.getElementById('account-profile-summary');
   const teamListEl = document.getElementById('account-team-list');
@@ -3097,8 +3140,6 @@ function renderAccountTab() {
   const profile = currentUser.profile || {};
   const fullName = [profile.firstName, profile.lastName].filter(Boolean).join(' ') || currentUser.name;
   if (titleEl) titleEl.textContent = fullName || 'Account';
-  if (usernameEl) usernameEl.textContent = profile.username || '—';
-  if (displayNameEl) displayNameEl.textContent = profile.displayName || fullName || '—';
   const birthdayRow = document.getElementById('account-birthday-row');
   const birthdayValue = document.getElementById('account-birthday');
   const birthdayParts = getProfileBirthdayParts(profile);
@@ -3271,7 +3312,6 @@ function openProfileEditor() {
   const fallbackParts = String(currentUser.name || '').trim().split(/\s+/);
   document.getElementById('profile-first-name').value = profile.firstName || fallbackParts.shift() || '';
   document.getElementById('profile-last-name').value = profile.lastName || fallbackParts.join(' ');
-  document.getElementById('profile-display-name').value = profile.displayName || '';
   document.getElementById('profile-email').value = currentUser.email || '';
   document.getElementById('profile-city').value = profile.city || '';
   const churchField = document.getElementById('profile-church');
@@ -3360,29 +3400,24 @@ document.getElementById('profile-form')?.addEventListener('submit', async event 
   if (saveButton.disabled) return;
   const firstName = document.getElementById('profile-first-name').value.trim();
   const lastName = document.getElementById('profile-last-name').value.trim();
-  const displayName = document.getElementById('profile-display-name').value.trim();
   if (!/^[A-Za-z]+$/.test(firstName) || (lastName && !/^[A-Za-z]+$/.test(lastName))) {
     status.textContent = 'Use letters only for first and last name.';
     return;
   }
-  if (displayName && !/^[A-Za-z0-9]{1,10}$/.test(displayName)) {
-    status.textContent = 'Display name must be 1–10 letters or numbers.';
-    return;
-  }
-  const capitalizedDisplayName = displayName ? displayName[0].toUpperCase() + displayName.slice(1) : '';
   const churchField = document.getElementById('profile-church');
   const church = churchField.value.trim();
   const profile = {
     ...(currentUser.profile || {}),
     firstName,
     lastName,
-    displayName: capitalizedDisplayName,
     city: document.getElementById('profile-city').value.trim(),
     church: church.replace(/[^\p{L}\p{M}\p{N} .·]/gu, '').trim(),
     birthMonth: document.getElementById('profile-birth-month').value,
     birthDay: document.getElementById('profile-birth-day').value,
     ...(pendingProfilePhoto ? { photo: pendingProfilePhoto } : {})
   };
+  delete profile.username;
+  delete profile.displayName;
   delete profile.birthday;
   if (!pendingProfilePhoto) delete profile.photo;
   const fullName = [firstName, lastName].filter(Boolean).join(' ');
@@ -4168,8 +4203,7 @@ function renderDashboardTodaysChats(logs) {
   const count = document.getElementById('dashboard-today-chat-count');
   const earlierList = document.getElementById('dashboard-earlier-chat-list');
   const moreButton = document.getElementById('dashboard-chat-more');
-  const fewerButton = document.getElementById('dashboard-chat-fewer');
-  if (!list || !count || !earlierList || !moreButton || !fewerButton || !currentUser) return;
+  if (!list || !count || !earlierList || !moreButton || !currentUser) return;
   dashboardChatSourceLogs = Array.isArray(logs) ? logs : [];
 
   const userIds = new Set([currentUser.authUserId].filter(Boolean).map(value => String(value).trim().toLowerCase()));
@@ -4246,18 +4280,13 @@ function renderDashboardTodaysChats(logs) {
   earlierChats.slice(0, earlierLimit).forEach(log => earlierList.append(createChatRow(log)));
 
   const moreAvailable = Math.max(0, todayChats.length - 6) + earlierChats.length;
-  moreButton.disabled = dashboardChatExtra >= moreAvailable;
-  fewerButton.hidden = dashboardChatExtra === 0;
+  moreButton.hidden = dashboardChatExtra > 0 || moreAvailable === 0;
 }
 
 document.getElementById('dashboard-chat-more')?.addEventListener('click', () => {
-  dashboardChatExtra += 6;
+  if (dashboardChatExtra > 0) return;
+  dashboardChatExtra = 6;
   renderDashboardTodaysChats(dashboardChatSourceLogs);
-});
-document.getElementById('dashboard-chat-fewer')?.addEventListener('click', () => {
-  dashboardChatExtra = 0;
-  renderDashboardTodaysChats(dashboardChatSourceLogs);
-  document.getElementById('dashboard-chat-more')?.focus({ preventScroll: true });
 });
 
 function renderDashboardRecentTotals(logs) {
@@ -8369,8 +8398,10 @@ const achievementReactionChoices = [
   { emoji: '🔥', name: 'Fire' },
   { emoji: '🙏', name: 'Prayer' }
 ];
-const defaultAchievementCount = 5;
-let showAllAchievements = false;
+const initialAchievementCount = 10;
+const additionalAchievementCount = 10;
+const maximumAchievementAgeDays = 90;
+let achievementDisplayLimit = initialAchievementCount;
 let activeAchievementForReaction = null;
 let achievementReactionRecords = new Map();
 let achievementReactionViews = new Map();
@@ -8421,7 +8452,7 @@ function chatCreditsMember(log, member) {
 }
 
 function createAchievement({ id, type, groupId, teamName, actorId = '', actorName = '', title, detail, dateKey }) {
-  if (!dateKey || achievementAgeDays(dateKey) < 0 || achievementAgeDays(dateKey) > 30) return null;
+  if (!dateKey || achievementAgeDays(dateKey) < 0 || achievementAgeDays(dateKey) > maximumAchievementAgeDays) return null;
   return {
     id,
     type,
@@ -8443,7 +8474,7 @@ function buildDashboardAchievements(logs, members) {
   const visibleLogs = datedLogs.filter(log => isDashboardTeamVisible(log.groupName));
   const today = formatDateForTimezone(new Date(), getBrowserTimezone());
   const achievements = [];
-  const personalMilestones = [25, 100, 500];
+  const personalMilestones = [10, 25, 50, 100, 500, 1000, 5000, 10000];
   const streakMilestones = [7, 14];
 
   members.filter(member => member.authUserId).forEach(member => {
@@ -8475,7 +8506,7 @@ function buildDashboardAchievements(logs, members) {
         teamName: milestoneLog.groupName,
         actorId: member.authUserId,
         actorName,
-        title: `${actorName} reached ${target} conversations`,
+        title: `${actorName} reached ${target.toLocaleString()} conversations`,
         detail: 'Personal milestone',
         dateKey: achievementDateKey(milestoneLog)
       });
@@ -8511,13 +8542,13 @@ function buildDashboardAchievements(logs, members) {
 
   logsByTeam.forEach((teamLogs, teamName) => {
     const groupId = getAchievementGroupId(teamLogs[0]);
-    [100, 500].forEach(target => {
+    [10, 50, 100, 500, 1000, 10000].forEach(target => {
       if (teamLogs.length < target) return;
       const milestoneLog = teamLogs[target - 1];
       const item = createAchievement({
         id: `team:count:${groupId || teamName}:${target}`,
         type: 'team', groupId, teamName,
-        title: `${teamName} reached ${target} conversations`,
+        title: `${teamName} reached ${target.toLocaleString()} conversations`,
         detail: 'Team milestone',
         dateKey: achievementDateKey(milestoneLog)
       });
@@ -8536,8 +8567,8 @@ function buildDashboardAchievements(logs, members) {
       const item = createAchievement({
         id: `team:record:${groupId || teamName}:${dayKey}`,
         type: 'team', groupId, teamName,
-        title: `${teamName} set a new daily record`,
-        detail: `${count} conversations`,
+        title: `${teamName} set a new daily record of ${count.toLocaleString()} conversations`,
+        detail: 'Team daily record',
         dateKey: dayKey
       });
       if (item) achievements.push(item);
@@ -8756,14 +8787,11 @@ async function renderTeamAchievements(cachedLogs) {
     if (!achievements.length) {
       list.innerHTML = '<p class="empty-state">Your team achievements will show up here as you make progress together.</p>';
     } else {
-      const limit = showAllAchievements ? achievements.length : defaultAchievementCount;
-      list.replaceChildren(...achievements.slice(0, limit).map(item => renderAchievementCard(item, members, reactionViews)));
+      list.replaceChildren(...achievements.slice(0, achievementDisplayLimit).map(item => renderAchievementCard(item, members, reactionViews)));
     }
     achievementReactionViews = reactionViews;
     const more = document.getElementById('more-achievements');
-    const fewer = document.getElementById('fewer-achievements');
-    if (more) more.hidden = achievements.length <= defaultAchievementCount || showAllAchievements;
-    if (fewer) fewer.hidden = !showAllAchievements || achievements.length <= defaultAchievementCount;
+    if (more) more.hidden = achievements.length <= achievementDisplayLimit;
   } catch (error) {
     if (renderVersion !== achievementRenderVersion || currentUser !== user) return;
     console.warn('Unable to load team achievements:', error);
@@ -8773,11 +8801,7 @@ async function renderTeamAchievements(cachedLogs) {
 }
 
 document.getElementById('more-achievements')?.addEventListener('click', () => {
-  showAllAchievements = true;
-  void renderTeamAchievements();
-});
-document.getElementById('fewer-achievements')?.addEventListener('click', () => {
-  showAllAchievements = false;
+  achievementDisplayLimit += additionalAchievementCount;
   void renderTeamAchievements();
 });
 
