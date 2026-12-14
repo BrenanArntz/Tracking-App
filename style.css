@@ -4174,12 +4174,19 @@ select option { background: var(--bg-elevated); color: var(--text-primary); }
 .account-section-heading .icon-button { color: var(--green-dark); }
 #account-team-list { display: grid; gap: .55rem; margin-block: .55rem; }
 .account-team {
+  display: block;
+  width: 100%;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius);
   background: var(--paper);
   padding: .65rem;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
   overflow-wrap: anywhere;
 }
+.account-team:hover { border-color: var(--border-active); background: color-mix(in srgb, var(--green) 6%, var(--paper)); }
 .account-team p { color: var(--muted); margin: .25rem 0 0; font-size: .88rem; }
 .account-team-header { display: flex; justify-content: space-between; align-items: flex-start; gap: .5rem; }
 .account-team-name { display: flex; align-items: center; gap: .25rem; min-width: 0; }

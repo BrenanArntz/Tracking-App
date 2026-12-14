@@ -3192,6 +3192,20 @@ function renderAccountTab() {
     const roleLabel = currentUser.role ? currentUser.role.replace('_', ' ') : 'member';
     const card = document.createElement('article');
     card.className = 'account-team';
+    card.setAttribute('role', 'button');
+    card.tabIndex = 0;
+    card.setAttribute('aria-label', `Open My Team: ${groupName}`);
+    const openTeam = () => {
+      switchTab('tab-team');
+      if (moreMenu?.open) moreMenu.close();
+      if (currentUser) void renderTeam();
+    };
+    card.addEventListener('click', openTeam);
+    card.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      openTeam();
+    });
     const header = document.createElement('div');
     header.className = 'account-team-header';
     const nameWrap = document.createElement('div');
@@ -3496,11 +3510,6 @@ document.getElementById('profile-form')?.addEventListener('submit', async event 
       localStorage.setItem('evangelism_upcoming_event_badge', String(badgeToggle.checked));
       refreshEventCardUrgency();
     });
-  }
-
-  const addTeamBtn = document.getElementById('add-team');
-  if (addTeamBtn) {
-    addTeamBtn.addEventListener('click', () => switchTab('tab-team'));
   }
 
   document.getElementById('edit-profile')?.addEventListener('click', openProfileEditor);
