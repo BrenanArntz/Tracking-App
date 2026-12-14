@@ -862,6 +862,21 @@ $$;
 REVOKE ALL ON FUNCTION public.all_chat_logs_for_dashboard() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.all_chat_logs_for_dashboard() TO authenticated;
 
+CREATE OR REPLACE FUNCTION public.dashboard_team_catalog()
+RETURNS TABLE(id TEXT, name TEXT)
+LANGUAGE SQL
+SECURITY DEFINER
+SET search_path = ''
+STABLE
+AS $$
+  SELECT groups.id, groups.name
+  FROM public.groups AS groups
+  WHERE auth.uid() IS NOT NULL
+  ORDER BY groups.name, groups.id
+$$;
+REVOKE ALL ON FUNCTION public.dashboard_team_catalog() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dashboard_team_catalog() TO authenticated;
+
 DROP POLICY IF EXISTS chat_logs_insert_for_group ON chat_logs;
 CREATE POLICY chat_logs_insert_for_group ON chat_logs
   FOR INSERT TO authenticated

@@ -39,6 +39,16 @@ Apply [the Super Admin permissions migration](supabase/migrations/20261214162500
 
 Apply [the event audience migration](supabase/migrations/20261214161000_event_audiences.sql) after the base schema and any hosted team and event migrations. Organizers start with their primary team selected. Super Admins start with the team they are viewing and can edit the audience of events hosted by any team. Members can invite current teams. Organizers leading the host team and Super Admins can invite any team or make the event visible to every team, including teams created later. The hosted catalog and RSVP functions enforce the event audience.
 
+Apply [the event host team attendance migration](supabase/migrations/20261214192000_event_host_team_attendance.sql) after the event audience migration. It ensures every role on the hosting team can see and RSVP to its events even when the host team is not selected among the invited teams.
+
+Apply [the event membership fallback migration](supabase/migrations/20261214193000_event_membership_fallback.sql) after the event audience migration. It includes a user's profile team in event access when a linked-team membership record is missing.
+
+Apply [the invited team names migration](supabase/migrations/20261214194500_event_invited_team_names.sql) after the event audience migration. It includes host and invited team names in the event catalog so attendees can see the complete audience.
+
+Apply [the event organizer names migration](supabase/migrations/20261214200000_event_organizer_names.sql) after the event audience migration. It attributes new events to the signed-in creator for every role and fills in names for existing events that have an organizer ID.
+
+Apply [the dashboard team catalog migration](supabase/migrations/20261214190000_dashboard_team_catalog.sql) to let every signed-in role see all team names in the Home team filter. It exposes only team IDs and names to the authenticated app.
+
 Apply [the RSVP cutoff migration](supabase/migrations/20261214171000_close_ended_event_rsvps.sql) after the event audience migration. The database closes RSVPs five hours after single-day outings start and at the end of the final local day for multi-day outings. Saved responses stay available in the event catalog.
 
 ## Voice memo autofill

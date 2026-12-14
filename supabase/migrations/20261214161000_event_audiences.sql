@@ -29,6 +29,11 @@ BEGIN
     RETURN QUERY EXECUTE 'SELECT m.team_id, m.role, m.team_id = public.gowitness_primary_team_id()
       FROM gowitness_internal.team_memberships m WHERE m.account_id = $1'
       USING public.current_profile_id();
+    RETURN QUERY EXECUTE 'SELECT u.group_id, u.role, true FROM public.users u
+      WHERE u.auth_user_id = $1 AND u.group_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM gowitness_internal.team_memberships m
+        WHERE m.account_id = u.auth_user_id AND m.team_id = u.group_id)'
+      USING public.current_profile_id();
   ELSE
     RETURN QUERY SELECT u.group_id, u.role, true FROM public.users u
       WHERE u.auth_user_id = public.current_profile_id() AND u.group_id IS NOT NULL;
@@ -54,7 +59,8 @@ CREATE OR REPLACE FUNCTION gowitness_internal.can_attend_event(event public.even
 RETURNS boolean LANGUAGE sql STABLE SET search_path = '' AS $$
   SELECT EXISTS (
     SELECT 1 FROM gowitness_internal.event_memberships() m
-    WHERE event.audience_mode = 'everyone'
+    WHERE m.team_id = event.group_id
+      OR event.audience_mode = 'everyone'
       OR (event.audience_mode = 'legacy' AND m.team_id = event.group_id)
       OR EXISTS (SELECT 1 FROM public.event_teams t WHERE t.event_id = event.id AND t.team_id = m.team_id));
 $$;
@@ -81,6 +87,11 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
       'organizer_team_name', g.name,
       'can_edit', gowitness_internal.can_manage_event(e),
       'can_rsvp', gowitness_internal.can_attend_event(e),
+      'invited_teams', coalesce((SELECT jsonb_agg(jsonb_build_object('id', audience_team.id, 'name', audience_team.name)
+        ORDER BY (audience_team.id = e.group_id) DESC, audience_team.name, audience_team.id)
+        FROM (SELECT host.id, host.name FROM public.groups host WHERE host.id = e.group_id
+          UNION SELECT invited.id, invited.name FROM public.event_teams t
+            JOIN public.groups invited ON invited.id = t.team_id WHERE t.event_id = e.id) audience_team), '[]'),
       'team_ids', ARRAY(SELECT t.team_id FROM public.event_teams t WHERE t.event_id = e.id
         UNION SELECT e.group_id WHERE e.audience_mode = 'legacy'),
       'rsvps', coalesce((SELECT jsonb_agg(jsonb_build_object('response', r.response,

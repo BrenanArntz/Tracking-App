@@ -456,8 +456,8 @@ function updateHomeTeamFilterLabel() {
   const label = document.getElementById('home-team-filter-label');
   if (!label) return;
   const selected = getDashboardTeamSelection();
-  label.textContent = selected.length === 1 ? '1 team'
-    : selected.length ? `${selected.length} teams` : 'All teams';
+  label.textContent = !selected.length || selected.length === dashboardAvailableTeams.length ? 'All teams'
+    : selected.length === 1 ? '1 team' : `${selected.length} teams`;
 }
 
 function initializeDashboardTeamFilter() {
@@ -480,12 +480,10 @@ function initializeDashboardTeamFilter() {
     savedSelection = null;
   }
 
-  if (savedSelection !== null && savedSelection.length) {
+  if (savedSelection !== null) {
     dashboardSelectedTeams = savedSelection;
   } else {
-    dashboardSelectedTeams = primaryTeam && dashboardAvailableTeams.includes(primaryTeam)
-      ? [primaryTeam]
-      : dashboardAvailableTeams;
+    dashboardSelectedTeams = [];
   }
   updateHomeTeamFilterLabel();
 }
@@ -505,7 +503,7 @@ function renderHomeTeamFilterOptions() {
     const checkbox = document.createElement('input');
     checkbox.type = 'checkbox';
     checkbox.value = teamName;
-    checkbox.checked = selected.has(teamName);
+    checkbox.checked = selected.size === 0 || selected.has(teamName);
     checkbox.id = `home-team-filter-${index}`;
     const text = document.createElement('span');
     text.className = 'home-team-filter-option-name';
@@ -562,6 +560,19 @@ async function openHomeTeamFilter() {
   const dialog = homeTeamFilterDialog;
   if (!dialog) return;
   await loadChatLogsFromSupabase();
+  const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
+  if (supabase) {
+    const { data, error } = await supabase.rpc('dashboard_team_catalog');
+    if (!error && Array.isArray(data)) {
+      const groupIds = JSON.parse(localStorage.getItem('evangelism_group_ids') || '{}');
+      data.forEach(group => {
+        if (group.id && group.name) groupIds[group.name] = group.id;
+      });
+      localStorage.setItem('evangelism_group_ids', JSON.stringify(groupIds));
+    } else if (error) {
+      console.warn('Unable to load teams for the Home filter:', error.message);
+    }
+  }
   initializeDashboardTeamFilter();
   if (!dashboardAvailableTeams.length) return;
   renderHomeTeamFilterOptions();
@@ -580,8 +591,8 @@ document.getElementById('home-team-filter-apply')?.addEventListener('click', () 
   const chosen = Array.from(document.querySelectorAll('#home-team-filter-options input[type="checkbox"]:checked'))
     .map(input => input.value);
   if (!chosen.length) return;
-  dashboardSelectedTeams = chosen;
-  localStorage.setItem(homeTeamFilterStorageKey(), JSON.stringify(chosen));
+  dashboardSelectedTeams = chosen.length === dashboardAvailableTeams.length ? [] : chosen;
+  localStorage.setItem(homeTeamFilterStorageKey(), JSON.stringify(dashboardSelectedTeams));
   updateHomeTeamFilterLabel();
   homeTeamFilterDialog?.close();
   void renderWitnessesToday('today');
@@ -872,6 +883,7 @@ async function loadEventsFromSupabase(groupTimezone, isCurrent) {
     // Hosted deployments grant access through the event catalog. It includes
     // attendees from invited teams without exposing their account identifiers.
     const { data: catalog, error: catalogError } = await supabase.rpc('gowitness_event_catalog');
+    const audienceCatalogUnavailable = catalogError?.code === 'PGRST202';
     if (!isCurrent()) return [];
     if (!catalogError && Array.isArray(catalog?.events)) {
       const groupName = getEffectiveGroupName();
@@ -880,12 +892,16 @@ async function loadEventsFromSupabase(groupTimezone, isCurrent) {
         ? { primaryTeamId: catalog.primary_team_id, activeTeamId: groupId, teams: catalog.teams, userId, groupName } : null;
       refreshEventCreateButton();
       const events = catalog.events.filter(event => (catalog.audience_rules && currentUser?.role !== 'super_admin')
-        || event.group_id === groupId || event.team_ids?.includes(groupId) || event.audience_mode === 'everyone')
+        || String(event.group_id) === String(groupId)
+        || (Array.isArray(event.team_ids) && event.team_ids.some(teamId => String(teamId) === String(groupId)))
+        || event.audience_mode === 'everyone')
         .map(event => {
           const ownRsvp = event.rsvps.find(response => response.mine);
           return {
             id: String(event.id), groupName, groupId: event.group_id, teamIds: event.team_ids,
             organizerTeamName: event.organizer_team_name, audienceMode: event.audience_mode,
+            invitedTeams: Array.isArray(event.invited_teams)
+              ? event.invited_teams.map(team => team.name).filter(Boolean) : [],
             title: event.title, organizer: event.organizer_name || '', datetime: event.event_datetime,
             timezone: event.event_timezone || groupTimezone, endDate: event.end_date || '',
             status: event.status || 'Confirmed', location: event.location || '', address: event.address || '',
@@ -981,7 +997,9 @@ async function loadEventsFromSupabase(groupTimezone, isCurrent) {
     }));
 
     applyPendingEventRsvps(mapped);
-    if (rsvpsFailed) {
+    if (audienceCatalogUnavailable) {
+      setEventLoadStatus('Invited team events are unavailable until the event audience migration is applied to this Supabase project.');
+    } else if (rsvpsFailed) {
       setEventLoadStatus('Could not refresh RSVPs.', { retryable: true });
     } else if (loadStatus) {
       const detailsNeedMigration = eventDetailsSchemaAvailable === false
@@ -3169,7 +3187,8 @@ function renderAccountTab() {
 
   if (teamListEl) {
     const groupName = getEffectiveGroupName() || currentUser.groupName || 'My Team';
-    const members = getStoredArray('evangelism_team');
+    const members = getStoredArray('evangelism_team')
+      .filter(member => member.groupName === groupName);
     const roleLabel = currentUser.role ? currentUser.role.replace('_', ' ') : 'member';
     const card = document.createElement('article');
     card.className = 'account-team';
@@ -5435,7 +5454,7 @@ function openEventEditor(event = null, fieldName = 'title') {
   if (catalog && !host) return;
   const mayBroadcast = Boolean(host?.can_broadcast);
   const teams = catalog ? catalog.teams.filter(team => mayBroadcast || team.is_member) : [{ id: hostTeamId, name: group }];
-  const timezone = event ? event.timezone || currentEventCalendarTimezone() : getBrowserTimezone();
+  const timezone = event?.timezone || currentEventCalendarTimezone();
   const tomorrow = eventDayOffset(formatDateForTimezone(new Date(), timezone), 1);
   eventDraft = {
     event, group, userId, timezone, id: event?.id || (crypto.randomUUID?.() ?? String(Date.now())),
@@ -5500,6 +5519,7 @@ async function saveEventRecord(event, { original = null } = {}) {
       title: event.title, event_datetime: event.datetime, event_timezone: event.timezone,
       end_date: event.endDate || null, status: event.status, location: event.location,
       address: event.address, description: event.description, instructions: event.instructions,
+      organizer_name: currentUser?.name || '',
       updated_at: new Date().toISOString()
     };
     const write = values => original
@@ -6092,6 +6112,11 @@ async function renderCalendar() {
     && userId === currentUser?.authUserId && group === getEffectiveGroupName() && rsvpRevision === eventRsvpRevision;
   const groupTimezone = await getEffectiveGroupTimezone();
   if (!isCurrent()) return;
+  if (eventCalendarTimezone?.group !== group || eventCalendarTimezone?.timezone !== groupTimezone) {
+    eventCalendarDate = formatDateForTimezone(new Date(), groupTimezone);
+    const [year, month] = eventCalendarDate.split('-').map(Number);
+    eventCalendarMonth = new Date(year, month - 1, 1);
+  }
   eventCalendarTimezone = { group, timezone: groupTimezone };
   const savedEvents = await loadEventsFromSupabase(groupTimezone, isCurrent);
   if (isCurrent()) {
@@ -6151,11 +6176,12 @@ function renderEventCalendar(savedEvents, groupTimezone) {
     const firstDay = eventDateKey(year, month, 1);
     const lastDay = eventDateKey(year, month, new Date(year, month, 0).getDate());
     for (const event of filteredGroupEvents) {
-      const date = new Date(event.datetime);
-      if (!event.datetime || !Number.isFinite(date.getTime())) continue;
-      const start = formatDateForTimezone(date, event.timezone || groupTimezone);
-      const end = event.endDate || event.end_date || start;
-      for (let key = start < firstDay ? firstDay : start; key <= lastDay && key <= end; key = eventDayOffset(key, 1)) {
+      const { start, end } = getEventTimeBounds(event, groupTimezone);
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
+      const firstTeamDay = formatDateForTimezone(new Date(start), groupTimezone);
+      const lastTeamDay = formatDateForTimezone(new Date(end - 1), groupTimezone);
+      for (let key = firstTeamDay < firstDay ? firstDay : firstTeamDay;
+        key <= lastDay && key <= lastTeamDay; key = eventDayOffset(key, 1)) {
         if (!eventsByDate.has(key)) eventsByDate.set(key, []);
         eventsByDate.get(key).push(event);
       }
@@ -6191,24 +6217,28 @@ function renderEventCalendar(savedEvents, groupTimezone) {
     ['maybe', 'Maybe', 'question-mark-icon'],
     ['not_going', 'Not Going', 'cross-mark-icon']
   ];
-  const viewerTimezone = getBrowserTimezone();
-
   for (const evt of upcomingEvents) {
     const { start, end } = getEventTimeBounds(evt, groupTimezone);
-    const timezone = evt.timezone || groupTimezone;
+    const timezone = groupTimezone || evt.timezone;
     const eventDate = new Date(start);
     const startDay = formatDateForTimezone(eventDate, timezone);
-    const lastDay = evt.endDate || evt.end_date || startDay;
+    const lastDay = Number.isFinite(end) && end > start
+      ? formatDateForTimezone(new Date(end - 1), timezone)
+      : startDay;
     const weekday = eventDate.toLocaleDateString(undefined, { weekday: 'short', timeZone: timezone });
     const dateLabel = lastDay === startDay
       ? eventDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: timezone })
       : formatEventRange(startDay, lastDay);
     const clock = eventDate.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', timeZone: timezone });
-    const timeLabel = [clock, eventTimezoneLabel(eventDate, timezone, viewerTimezone)].filter(Boolean).join(' ');
+    const timezoneLabel = eventTimezoneLabel(eventDate, timezone, evt.timezone || timezone);
+    const timeLabel = [clock, timezoneLabel].filter(Boolean).join(' ');
     const currentRsvp = evt.rsvps?.[currentUser.authUserId] || '';
     const statusLabel = evt.status === 'Tentative' ? 'Tentative' : 'Confirmed';
     const location = evt.location?.trim() || '';
     const address = evt.address?.trim() || '';
+    const hostTeamName = evt.organizerTeamName || evt.groupName;
+    const teamsLabel = evt.audienceMode === 'everyone' ? 'All teams'
+      : [hostTeamName, ...(evt.invitedTeams || []).filter(name => name !== hostTeamName)].filter(Boolean).join(', ');
     const canEdit = !evt.previewOnly && (evt.canEdit ?? isLegacyEventLeader());
     const canRsvp = !evt.previewOnly && evt.canRsvp !== false;
     const card = document.createElement('article');
@@ -6228,7 +6258,7 @@ function renderEventCalendar(savedEvents, groupTimezone) {
       <p class="event-countdown" hidden><span aria-hidden="true">!</span> <span class="event-countdown-label"></span></p>
       <div class="event-meeting"></div>
       ${evt.organizer ? '<p class="event-organizer">Organized by ' + escapeHtml(evt.organizer) + '</p>' : ''}
-      ${evt.groupName ? '<p class="event-organizer">Team: ' + escapeHtml(evt.organizerTeamName || evt.groupName) + '</p>' : ''}
+      ${teamsLabel ? '<p class="event-organizer">Teams: ' + escapeHtml(teamsLabel) + '</p>' : ''}
       ${evt.description ? '<p class="event-desc">' + escapeHtml(evt.description) + '</p>' : ''}
       ${evt.instructions ? '<p class="event-instructions">' + (canEdit
         ? '<button type="button" class="event-inline-action event-edit-instructions" title="Edit instructions" aria-haspopup="dialog">' + escapeHtml(evt.instructions) + '</button>'
