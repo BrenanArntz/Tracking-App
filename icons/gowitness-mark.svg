@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100" role="img" aria-labelledby="title">
+  <title id="title">GoWitness X02 monogram</title>
+  <rect id="tile" width="100" height="100" rx="21" fill="#299963"/>
+  <g id="letter-G">
+    <path id="G" d="M46.4 11.6 L43.14 21.96 Q40.3 20.453 36.706 20.453 C27.725 20.453 21.787 27.569 21.787 36.500 C21.787 45.579 28.019 52.449 36.902 52.449  L40 63 H36.706 C21.591 63.000 10.500 51.566 10.500 36.500 C10.500 21.532 21.885 10.000 36.706 10.000 Q42.24 10 46.4 11.6Z" fill="#fff"/>
+    <path id="gap" d="M29.4 42.55 H71 V88 H44 Z" fill="#299963"/>
+  </g>
+  <g id="cross">
+    <path id="stem" d="M47.75 18.5h7.6V53.31769230769231L47.75 55.7Z" fill="#fff"/>
+    <path id="crossbar" d="M36.945 29.7H68.6L66.155 37.5H34.5Z" fill="#fff"/>
+  </g>
+  <g id="W" transform="translate(-52.70913461538461 11.447115384615387) scale(0.4182692307692308)">
+    <path fill="#12382F" d="M208.5 85 L232 85 L249.3 146.2 L266.1 85 L282.5 85 L299.7 146.2 L316.9 85 L340.1 85 L307.5 189 L291.5 189 L274.3 129.2 L257 189 L241.1 189 Z" fill-rule="evenodd"/>
+  </g>
+</svg>

@@ -36,7 +36,6 @@
   --dialog-overlay: #12272072;
   --switch-track: #767676;
   --switch-thumb: #fff;
-  --wordmark-ink: #12382f;
   --radius: 14px;
   --app-width: 720px;
   --app-gutter: 14px;
@@ -105,7 +104,6 @@
   --shadow-color: #000;
   --dialog-overlay: #0009;
   --switch-track: #718277;
-  --wordmark-ink: var(--ink);
 }
 
 :root[data-theme="charcoal"] {
@@ -140,7 +138,6 @@
   --shadow-color: #101114;
   --dialog-overlay: #151619a8;
   --switch-track: #777d85;
-  --wordmark-ink: var(--ink);
 }
 
 /* Color and surface treatments from the live Tracking App. */
@@ -179,7 +176,6 @@
   --shadow-color: #020617;
   --dialog-overlay: #020617b8;
   --switch-track: #54647b;
-  --wordmark-ink: var(--ink);
   --page-gradient: radial-gradient(circle at 50% 0%, #f59e0b1f, transparent 28%), linear-gradient(var(--wash), #0b1622);
   --panel-gradient: linear-gradient(#0f172af5, #111827eb);
   --action-shadow: 0 10px 18px #f973163d;
@@ -276,9 +272,6 @@ label:has(input:is([type="checkbox"], [type="radio"], [type="file"]):enabled) {
   display: block;
   width: 64px;
   height: 64px;
-  object-fit: cover;
-  border-radius: 16px;
-  border: 1px solid var(--border);
   margin: 0 auto 16px;
 }
 
@@ -297,20 +290,10 @@ label:has(input:is([type="checkbox"], [type="radio"], [type="file"]):enabled) {
   min-width: 0;
 }
 
-.app-wordmark {
-  display: block;
-  width: clamp(3.9375rem, 14.7vw, 5.075rem);
-  height: auto;
-  fill: var(--wordmark-ink);
-}
-
 .app-logo {
-  width: 48px;
-  height: 48px;
-  flex: 0 0 48px;
-  object-fit: cover;
-  border-radius: 12px;
-  border: 1px solid var(--border);
+  display: block;
+  width: 2rem;
+  height: auto;
 }
 
 .header-actions {
@@ -3087,8 +3070,7 @@ select option { background: var(--bg-elevated); color: var(--text-primary); }
   text-align: center;
 }
 
-.sign-in-header .app-wordmark {
-  width: min(100%, 9rem);
+.sign-in-header .login-logo {
   margin: 0 auto 1.25rem;
 }
 
@@ -3963,6 +3945,7 @@ select option { background: var(--bg-elevated); color: var(--text-primary); }
 :root[data-theme] #voice-memo::backdrop { background: var(--dialog-overlay); }
 #voice-memo h2 { margin: 0; font-size: 1.15rem; line-height: inherit; }
 #voice-memo-status:not(:empty), #voice-memo-clock { margin: .65rem 0 0; }
+#voice-memo-privacy { margin: .65rem 0 0; color: var(--muted); font-size: .875rem; }
 #voice-memo .btn {
   display: inline-grid;
   place-items: center;
@@ -5205,7 +5188,8 @@ select option { background: var(--bg-elevated); color: var(--text-primary); }
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-#tab-calendar .event-time { display: block; margin-top: .5rem; color: var(--green-dark); font-weight: 400; }
+#tab-calendar .event-time { display: block; margin-top: .5rem; color: var(--ink); font-weight: 400; }
+#tab-calendar .event-date { color: var(--time-accent); font-weight: 700; }
 #tab-calendar .event-countdown { margin: 0; color: var(--event-urgency); font-size: .85rem; }
 #tab-calendar .event-countdown > span:first-child { margin-inline-end: .3rem; font-weight: 750; }
 #tab-calendar .event-meeting-row { display: flex; align-items: center; gap: .2rem; margin: 0; font-size: .95rem; }

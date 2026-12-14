@@ -37,6 +37,16 @@ Apply [the Super Admin permissions migration](supabase/migrations/20261214162500
 
 Apply [the event audience migration](supabase/migrations/20261214161000_event_audiences.sql) after the base schema and any hosted team and event migrations. Organizers start with their primary team selected. Super Admins start with the team they are viewing and can edit the audience of events hosted by any team. Members can invite current teams. Organizers leading the host team and Super Admins can invite any team or make the event visible to every team, including teams created later. The hosted catalog and RSVP functions enforce the event audience.
 
+Apply [the RSVP cutoff migration](supabase/migrations/20261214171000_close_ended_event_rsvps.sql) after the event audience migration. The database closes RSVPs five hours after single-day outings start and at the end of the final local day for multi-day outings. Saved responses stay available in the event catalog.
+
+## Voice memo autofill
+
+GoWitness transcribes audio on-device. For signed-in users, the `parse-chat-transcript` Edge Function sends the transcript and its local reference time to Gemini 3.5 Flash-Lite and returns form fields for review. The app falls back to its on-device parser if the service is unavailable.
+
+Store `LOG_CHAT_AUTOFILL` as a Supabase Edge Function secret. Use a billing-enabled Gemini API project for transcripts that contain personal details and use fictional memos for development checks. [Supabase secrets](https://supabase.com/docs/guides/functions/secrets) · [Gemini data terms](https://ai.google.dev/gemini-api/terms#paid-services)
+
+After setting the secret in the target Supabase project, deploy the function with `supabase functions deploy parse-chat-transcript`. For local Supabase, load the secret from an untracked file with `supabase functions serve parse-chat-transcript --env-file /path/to/private.env`.
+
 ## Build the prototype
 
 Run `node scripts/build-prototype.mjs` to prepare the publishable site in `dist/`. Publish that directory for the GoWitness test build. The script writes the build time into the Home footer in America/Detroit time. Refreshing an already published build keeps its timestamp.

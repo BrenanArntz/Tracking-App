@@ -53,14 +53,45 @@ function voiceDuration(text, durationOptions) {
     }
   } else if (/\blong (?:chat|conversation)\b/i.test(text)) minutes = 60;
   else if (/\bquick (?:chat|conversation)\b|\ba few minutes\b/i.test(text)) minutes = 5;
-  if (!Number.isFinite(minutes)) return undefined;
+  return voiceDurationOption(minutes, durationOptions);
+}
 
+function voiceDurationOption(minutes, durationOptions) {
+  if (!Number.isFinite(minutes)) return undefined;
   // The same definitions drive the button, estimates, and voice selection.
   const openEnded = durationOptions.find(([, , lowerBound, options]) => options?.openEnded && minutes > lowerBound);
   if (openEnded) return openEnded[0];
   return durationOptions.filter(([, , , options]) => !options?.openEnded).reduce((closest, option) =>
     Math.abs(option[2] - minutes) <= Math.abs(closest[2] - minutes) ? option : closest
   )[0];
+}
+
+export function normalizeGeminiVoiceMemo(fields, durationOptions) {
+  if (!fields || typeof fields !== 'object' || Array.isArray(fields)) return null;
+
+  const text = (value, field) => typeof value === 'string' ? voiceText(value, field) : '';
+  const date = typeof fields.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(fields.date)
+    && new Date(fields.date + 'T00:00Z').toJSON()?.slice(0, 10) === fields.date ? fields.date : '';
+  const clock = typeof fields.time === 'string' && /^([01]\d|2[0-3]):([0-5]\d)$/.exec(fields.time);
+  const time = clock ? clock[1] + ':' + String(Math.floor(Number(clock[2]) / 15) * 15).padStart(2, '0') : '';
+  const count = value => Number.isInteger(value) && value >= 0 && value <= 100 ? value : undefined;
+  let hearers = count(fields.hearers);
+  let professions = count(fields.professions);
+  if (hearers !== undefined && professions !== undefined && hearers < professions) hearers = professions = undefined;
+  const durationMinutes = fields.durationMinutes >= 1 && fields.durationMinutes <= 1440 ? fields.durationMinutes : undefined;
+
+  return {
+    person: text(fields.person, 'person'),
+    location: text(fields.location, 'location'),
+    church: text(fields.church),
+    duration: voiceDurationOption(durationMinutes, durationOptions),
+    occurredAt: date || time ? date + 'T' + time : undefined,
+    outcome: Number.isInteger(fields.outcome) && fields.outcome >= 0 && fields.outcome <= 8 ? fields.outcome : undefined,
+    hearers,
+    professions,
+    witnessNames: Array.isArray(fields.witnessNames) ? fields.witnessNames.slice(0, 20).map(name => text(name, 'person')).filter(Boolean) : [],
+    notes: Array.isArray(fields.notes) ? fields.notes.slice(0, 15).map(note => text(note, 'notes')).filter(Boolean) : []
+  };
 }
 
 const voiceHourPattern = '1[0-2]|0?[1-9]|' + voiceNumbers.slice(1, 13).join('|');

@@ -4,6 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>GoWitness</title>
+  <link rel="icon" href="icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="icons/gowitness-mark.svg" type="image/svg+xml" sizes="any">
   
   <!-- PWA & Mobile Add to Home Screen Support -->
   <link rel="manifest" href="manifest.json">
@@ -12,10 +14,10 @@
   <!-- iOS / Apple Add to Home Screen -->
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="Evangelism Tracker">
-  <link rel="apple-touch-icon" href="icons/trackerlogo.png">
+  <meta name="apple-mobile-web-app-title" content="GoWitness">
+  <link rel="apple-touch-icon" href="icons/trackerlogo.png" sizes="180x180">
   
-  <link rel="stylesheet" href="style.css?v=81">
+  <link rel="stylesheet" href="style.css?v=82">
 </head>
 <body>
   <svg hidden aria-hidden="true">
@@ -113,9 +115,7 @@
     <section id="auth-screen" class="screen active" aria-labelledby="sign-in-title">
       <div class="card sign-in-card">
         <header class="sign-in-header">
-          <svg class="app-wordmark" viewBox="40 34 656 182" role="img" aria-label="GoWitness">
-            <use href="icons/gowitness-wordmark.svg#wordmark"/>
-          </svg>
+          <img class="login-logo" src="icons/gowitness-mark.svg" width="64" height="64" alt="GoWitness">
           <h1 id="sign-in-title">Sign in</h1>
           <p class="subtitle">Track your conversations and outings.</p>
         </header>
@@ -157,9 +157,7 @@
       <header class="app-header">
         <div class="app-brand">
           <h1 aria-label="GoWitness">
-            <svg class="app-wordmark" viewBox="40 34 656 182" aria-hidden="true">
-              <use href="icons/gowitness-wordmark.svg#wordmark"/>
-            </svg>
+            <img class="app-logo" src="icons/gowitness-mark.svg" width="32" height="32" alt="">
           </h1>
           <span id="user-display-name" hidden></span>
           <span id="group-badge" class="badge group-tag" hidden>Global</span>
@@ -1420,6 +1418,7 @@
     <dialog id="voice-memo" aria-labelledby="voice-memo-title">
       <h2 id="voice-memo-title">Voice memo</h2>
       <p id="voice-memo-status" role="status"></p>
+      <p id="voice-memo-privacy">Audio is transcribed on this device. GoWitness can send the transcript to Google Gemini to fill in the chat form.</p>
       <button type="button" class="btn outline" id="voice-memo-countdown" aria-label="Start recording now" hidden>Get ready · <span id="voice-memo-countdown-seconds" aria-hidden="true">3</span></button>
       <p id="voice-memo-clock" hidden><span aria-hidden="true"></span><time id="voice-memo-elapsed">0:00</time> / <time id="voice-memo-limit"></time></p>
       <ul id="voice-memo-fields" hidden>

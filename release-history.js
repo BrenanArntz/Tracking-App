@@ -10,6 +10,11 @@ const updateVersions = {
 
 // Record shipped changes newest first. A new release on the same day can supply its own version.
 const updateEntries = [
+  ["2026-12-14", "See the new GoWitness logo in the app, browser tabs, and home-screen icon."],
+  ["2026-12-14", "Use Gemini to fill in chat details from a voice memo transcript before saving."],
+  ["2026-12-14", "See the start time first on event cards, with the date highlighted in bold."],
+  ["2026-12-14", "See who RSVP’d on past outings in Calendar view. RSVP changes close when the outing ends."],
+  ["2026-12-14", "Single-day outings leave the upcoming list after five hours and stop filling the Location field on new chats."],
   ["2026-12-14", "Use a trash icon for Delete Chat in the chat editor."],
   ["2026-12-14", "Tighten the RSVP rows and align the calendar button on event cards."],
   ["2026-12-14", "Start chats and outings with fresh text fields, dismiss unwanted suggestions, and reuse a recent chat location."],

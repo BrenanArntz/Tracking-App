@@ -157,6 +157,7 @@ function utcToTimezoneDateTimeInput(value, timezone) {
 }
 
 const eventUrgencyWindowMs = 48 * 60 * 60 * 1000;
+const singleDayEventDurationMs = 5 * 60 * 60 * 1000;
 let eventDetailsSchemaAvailable = null;
 let eventBadgePreviewEvents = [];
 
@@ -189,15 +190,16 @@ function eventRulePreviewSamples(now, groupName, timezone, userId) {
   }));
 }
 
-function getEventTimeBounds(event) {
-  const start = new Date(event.datetime).getTime();
+function getEventTimeBounds(event, fallbackTimezone = getBrowserTimezone()) {
+  const start = Date.parse(event.datetime);
   if (!Number.isFinite(start)) return { start: NaN, end: NaN };
 
-  // Outings last through the end of their final local calendar day unless a
-  // later end date is supplied, matching the backup's multi-day event rule.
-  const timezone = event.timezone || getBrowserTimezone();
+  const timezone = event.timezone || fallbackTimezone;
   const firstDay = formatDateForTimezone(new Date(start), timezone);
   const lastDay = event.endDate || event.end_date || firstDay;
+  if (lastDay === firstDay) return { start, end: start + singleDayEventDurationMs };
+
+  // Multi-day outings run through the end of their final local calendar day.
   const [year, month, day] = lastDay.split('-').map(Number);
   const nextDay = new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10);
   const end = new Date(localDateTimeToUTC(`${nextDay}T00:00`, timezone)).getTime();
@@ -208,9 +210,17 @@ function refreshEventCardUrgency() {
   clearTimeout(eventUrgencyTimer);
   const now = Date.now();
   let nextChangeAt = refreshUpcomingEventBadge(now);
-  document.querySelectorAll('#calendar-event-list .event-card').forEach(card => {
+  const list = document.getElementById('calendar-event-list');
+  let removedExpiredCard = false;
+  list.querySelectorAll('.event-card').forEach(card => {
     const start = Number(card.dataset.eventStartMs);
     const end = Number(card.dataset.eventEndMs);
+    if (eventsView === 'list' && Number.isFinite(end) && end <= now) {
+      card.remove();
+      removedExpiredCard = true;
+      return;
+    }
+    if (!(end > now)) card.querySelector('.rsvp-buttons')?.remove();
     const urgent = Number.isFinite(start) && Number.isFinite(end)
       && start <= now + eventUrgencyWindowMs && now < end;
     const response = card.dataset.eventRsvp || '';
@@ -238,6 +248,9 @@ function refreshEventCardUrgency() {
     if (Number.isFinite(start) && start > now) nextChangeAt = Math.min(nextChangeAt, start);
     if (Number.isFinite(end) && end > now) nextChangeAt = Math.min(nextChangeAt, end);
   });
+  if (removedExpiredCard && !list.childElementCount) {
+    list.innerHTML = '<p class="empty-state">No upcoming outings match this filter.</p>';
+  }
 
   if (Number.isFinite(nextChangeAt)) {
     const delay = Math.max(250, Math.min(nextChangeAt - now + 50, 2147483647));
@@ -259,7 +272,7 @@ function refreshUpcomingEventBadge(now) {
     for (const event of events) {
       if (event.groupName !== group || /^cancel/i.test(event.status || '')
         || !['going', 'maybe'].includes(event.rsvps?.[userId])) continue;
-      const { start, end } = getEventTimeBounds(event);
+      const { start, end } = getEventTimeBounds(event, currentEventCalendarTimezone());
       if (!(end > now)) continue;
       const begins = start - eventUrgencyWindowMs;
       if (begins > now) nextChangeAt = Math.min(nextChangeAt, begins);
@@ -796,7 +809,10 @@ function applyPendingEventRsvps(events) {
   const eventsById = new Map(events.map(event => [String(event.id), event]));
   for (const { eventId, userId, response } of readPendingEventRsvps()) {
     const event = eventsById.get(String(eventId));
-    if (event && String(userId) === String(currentUser?.authUserId)) event.rsvps[userId] = response;
+    if (event && String(userId) === String(currentUser?.authUserId)) {
+      event.confirmedRsvp ??= event.rsvps[userId] || '';
+      event.rsvps[userId] = response;
+    }
   }
 }
 
@@ -915,6 +931,7 @@ async function loadEventsFromSupabase(groupTimezone, isCurrent) {
       address: event.address || cachedById.get(String(event.id))?.address || '',
       description: event.description || '',
       instructions: event.instructions || cachedById.get(String(event.id))?.instructions || '',
+      confirmedRsvp: rsvpsFailed ? cachedById.get(String(event.id))?.confirmedRsvp : undefined,
       rsvps: rsvpsByEvent[String(event.id)] || {}
     }));
 
@@ -975,6 +992,7 @@ async function syncPendingEventRsvps() {
     const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
     if (!supabase || navigator.onLine === false) return false;
 
+    let rejectedClosedRsvp = false;
     const drain = async () => {
       let synced = false;
       let latest = nextResponse();
@@ -996,7 +1014,9 @@ async function syncPendingEventRsvps() {
             if (error?.code === '23505') ({ error } = await update());
           }
         }
-        if (error) throw error;
+        const closed = error?.code === 'GW001';
+        if (error && !closed) throw error;
+        rejectedClosedRsvp ||= closed;
         const remaining = readPendingEventRsvps().filter(candidate => !(
           String(candidate.eventId) === String(latest.eventId)
           && String(candidate.userId) === String(latest.userId)
@@ -1005,12 +1025,16 @@ async function syncPendingEventRsvps() {
         ));
         savePendingEventRsvps(remaining);
         eventRsvpRevision++;
-        synced = true;
+        synced ||= !closed;
         if (userId === currentUser?.authUserId) {
           const cachedEvents = getStoredArray(eventCacheKey());
           const cachedEvent = cachedEvents.find(event => String(event.id) === String(latest.eventId));
           if (cachedEvent) {
-            cachedEvent.rsvps[latest.userId] = latest.response;
+            // The cached response is optimistic until Supabase accepts it.
+            const response = closed ? cachedEvent.confirmedRsvp : latest.response;
+            if (response) cachedEvent.rsvps[latest.userId] = response;
+            else if (response === '') delete cachedEvent.rsvps[latest.userId];
+            delete cachedEvent.confirmedRsvp;
             applyPendingEventRsvps(cachedEvents);
             localStorage.setItem(eventCacheKey(), JSON.stringify(cachedEvents));
             const card = [...document.querySelectorAll('#calendar-event-list .event-card')]
@@ -1029,6 +1053,8 @@ async function syncPendingEventRsvps() {
     } catch (error) {
       console.warn('Pending RSVP could not sync:', error.message);
       return false;
+    } finally {
+      if (rejectedClosedRsvp && userId === currentUser?.authUserId) await renderCalendar();
     }
   })().finally(() => {
     eventRsvpSyncPromise = null;
@@ -1953,6 +1979,7 @@ function showVoiceMemoState(title, message = '', action = 'Cancel') {
 function releaseVoiceSession(session) {
   clearInterval(session.clock);
   clearTimeout(session.timeout);
+  session.parser?.abort();
   session.parts.clear();
   session.localRecording?.cancel();
   session.localRecording = null;
@@ -2038,14 +2065,39 @@ function applyVoiceMemo(result) {
   voiceMemo.close();
 }
 
+function hasVoiceMemoDetails(result) {
+  return result && Object.values(result).some(value => Array.isArray(value) ? value.length : value !== '' && value !== undefined);
+}
+
+async function requestVoiceMemoFields(session, transcript, referenceLocal) {
+  const supabase = window.getSupabaseClient?.();
+  if (!supabase?.functions?.invoke || !currentUser?.authUserId || navigator.onLine === false) return null;
+
+  const parser = new AbortController();
+  session.parser = parser;
+  const timeout = setTimeout(() => parser.abort(), 10_000);
+  try {
+    const { data, error } = await supabase.functions.invoke('parse-chat-transcript', {
+      body: { transcript, referenceLocal }, signal: parser.signal
+    });
+    return error ? null : data?.fields;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+    session.parser = null;
+  }
+}
+
 async function completeVoiceTranscript(session, text) {
   if (!voiceSessionActive(session)) return;
+  clearTimeout(session.timeout);
   if (!text) {
     failVoiceMemo(session, 'Voice transcription failed', 'The browser returned no words. Wait for the recording timer before speaking.');
     return;
   }
   try {
-    const { extractVoiceMemo } = await import('./voice-memo-fields.mjs');
+    const { extractVoiceMemo, normalizeGeminiVoiceMemo } = await import('./voice-memo-fields.mjs');
     if (!voiceSessionActive(session)) return;
     const now = new Date();
     const timezone = await getEffectiveGroupTimezone();
@@ -2053,9 +2105,12 @@ async function completeVoiceTranscript(session, text) {
     const { year, month, day, hour, minute } = getTimezoneDateParts(now, timezone);
     const time = `${hour}:${String(Math.floor(Number(minute) / 15) * 15).padStart(2, '0')}`;
     const timestamp = `${year}-${month}-${day}T${time}`;
-    const reference = new Date(`${year}-${month}-${day}T${hour}:${minute}`);
-    const result = extractVoiceMemo(text, timestamp, chatLengthOptions, reference);
-    if (!Object.values(result).some(value => Array.isArray(value) ? value.length : value !== '' && value !== undefined)) {
+    const referenceLocal = `${year}-${month}-${day}T${hour}:${minute}`;
+    const fields = await requestVoiceMemoFields(session, text, referenceLocal);
+    if (!voiceSessionActive(session)) return;
+    const parsed = normalizeGeminiVoiceMemo(fields, chatLengthOptions);
+    const result = hasVoiceMemoDetails(parsed) ? parsed : extractVoiceMemo(text, timestamp, chatLengthOptions, new Date(referenceLocal));
+    if (!hasVoiceMemoDetails(result)) {
       failVoiceMemo(session, 'Voice transcription failed', 'Speech was recognized, but it did not match a chat detail. Try “I spoke with Dave for thirty minutes.”');
       return;
     }
@@ -3601,27 +3656,19 @@ function recentChatLocations(logs, group, user, timezone, { now = Date.now(), in
   }).sort((first, second) => second.order - first.order);
 }
 
-function eventTitleForChat(events, { group, userId, date, time, timezone }) {
-  if (!group || !userId || !date) return '';
-  const chatTime = Date.parse(localDateTimeToUTC(date + 'T' + (time || '00:00'), timezone));
-  const eligibleEvents = events.filter(event => {
+function chatLocationEvents(events, { group, userId, timezone }) {
+  if (!group || !userId) return [];
+  return events.flatMap(event => {
+    const title = event.title?.trim();
     if (event.groupName !== group || event.previewOnly || eventIsCanceled(event)
-      || event.rsvps?.[userId] !== 'going') return false;
-    const start = new Date(event.datetime);
-    if (!event.datetime || !Number.isFinite(start.getTime())) return false;
-    const firstDay = formatDateForTimezone(start, event.timezone || timezone);
-    const finalDay = event.endDate || event.end_date || firstDay;
-    return firstDay <= date && date <= finalDay;
+      || event.rsvps?.[userId] !== 'going' || !title) return [];
+    const eventTimezone = event.timezone || timezone;
+    const { start, end } = getEventTimeBounds(event, eventTimezone);
+    if (!Number.isFinite(end)) return [];
+    const firstDay = formatDateForTimezone(new Date(start), eventTimezone);
+    const dayStart = Date.parse(localDateTimeToUTC(firstDay + 'T00:00', eventTimezone));
+    return [{ title, start, end, firstDay, dayStart }];
   });
-  const distance = event => {
-    const start = new Date(event.datetime);
-    return formatDateForTimezone(start, event.timezone || timezone) === date
-      ? Math.abs(start.getTime() - chatTime) : Infinity;
-  };
-  eligibleEvents.sort((first, second) => distance(first) - distance(second)
-    || Date.parse(first.datetime) - Date.parse(second.datetime));
-  const event = eligibleEvents[0];
-  return event?.title?.trim() || '';
 }
 
 function autofillChatLocation() {
@@ -3629,20 +3676,29 @@ function autofillChatLocation() {
   if (chatLocationEdited || !currentUser) return;
   const group = getEffectiveGroupName();
   const timezone = chatDateDefaultTimezone || getBrowserTimezone();
-  const eventTitle = eventTitleForChat(getStoredArray(eventCacheKey()), {
-    group, timezone, userId: currentUser.authUserId,
-    date: document.getElementById('chat-date').value,
-    time: document.getElementById('chat-time').value
+  const now = Date.now();
+  const date = document.getElementById('chat-date').value;
+  const time = document.getElementById('chat-time').value || '00:00';
+  const chatTime = date ? Date.parse(localDateTimeToUTC(date + 'T' + time, timezone)) : NaN;
+  const events = chatLocationEvents(getStoredArray(eventCacheKey()), {
+    group, timezone, userId: currentUser.authUserId
   });
-  if (eventTitle) {
-    newChatLocationInput.value = eventTitle;
+  const distance = event => event.firstDay === date ? Math.abs(event.start - chatTime) : Infinity;
+  const outing = events.filter(event => event.dayStart <= chatTime && Math.max(now, chatTime) < event.end)
+    .sort((first, second) => distance(first) - distance(second) || first.start - second.start)[0];
+  if (outing) {
+    newChatLocationInput.value = outing.title;
+    chatLocationExpiration = setTimeout(autofillChatLocation, Math.min(outing.end - now, 2147483647));
     return;
   }
-  const now = Date.now();
   const previous = recentChatLocations(getStoredArray('evangelism_logs'), group, currentUser, timezone, { now, includeEmpty: true })[0];
   const expiresAt = previous?.recorded + chatLocationRecallWindow;
+  const previousLocation = normalizeChatParticipant(previous?.location);
+  // A recent chat from an ended outing must not reintroduce its location.
+  const endedOuting = events.some(event => event.end <= now && event.dayStart <= previous?.recorded
+    && previous.recorded < event.end && normalizeChatParticipant(event.title) === previousLocation);
   const usable = previous?.location && expiresAt > now
-    && !dismissedSuggestions('location').has(normalizeChatParticipant(previous.location));
+    && !endedOuting && !dismissedSuggestions('location').has(previousLocation);
   const nextLocation = usable ? previous.location : '';
   if (newChatLocationInput.value !== nextLocation) newChatLocationInput.value = nextLocation;
   if (usable) chatLocationExpiration = setTimeout(autofillChatLocation, expiresAt - now);
@@ -6022,7 +6078,7 @@ function renderEventCalendar(savedEvents, groupTimezone) {
   const upcomingEvents = isCalendarView
     ? eventsByDate.get(eventCalendarDate) || []
     : filteredGroupEvents.filter(evt => {
-      const { start, end } = getEventTimeBounds(evt);
+      const { start, end } = getEventTimeBounds(evt, groupTimezone);
       return Number.isFinite(start) && end > now;
     });
 
@@ -6050,18 +6106,15 @@ function renderEventCalendar(savedEvents, groupTimezone) {
   const viewerTimezone = getBrowserTimezone();
 
   for (const evt of upcomingEvents) {
-    const { start, end } = getEventTimeBounds(evt);
+    const { start, end } = getEventTimeBounds(evt, groupTimezone);
     const timezone = evt.timezone || groupTimezone;
     const eventDate = new Date(start);
     const startDay = formatDateForTimezone(eventDate, timezone);
     const lastDay = evt.endDate || evt.end_date || startDay;
-    const dateParts = new Intl.DateTimeFormat(undefined, {
-      weekday: 'short', month: 'short', day: 'numeric', timeZone: timezone
-    }).formatToParts(eventDate);
+    const weekday = eventDate.toLocaleDateString(undefined, { weekday: 'short', timeZone: timezone });
     const dateLabel = lastDay === startDay
-      ? dateParts.map(({type, value}) => ['month', 'day'].includes(type) ? '<strong>' + escapeHtml(value) + '</strong>' : escapeHtml(value)).join('')
-      : escapeHtml(dateParts.find(part => part.type === 'weekday').value) + ', <strong>'
-        + escapeHtml(formatEventRange(startDay, lastDay)) + '</strong>';
+      ? eventDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: timezone })
+      : formatEventRange(startDay, lastDay);
     const clock = eventDate.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', timeZone: timezone });
     const timeLabel = [clock, eventTimezoneLabel(eventDate, timezone, viewerTimezone)].filter(Boolean).join(' ');
     const currentRsvp = evt.rsvps?.[currentUser.authUserId] || '';
@@ -6083,7 +6136,7 @@ function renderEventCalendar(savedEvents, groupTimezone) {
           : escapeHtml(evt.title)}</h3>
         <span class="event-status-marker" role="img" aria-label="${statusLabel}" title="${statusLabel}">${eventSvg(eventStatusIcon(statusLabel))}</span>
       </header>
-      <time class="event-time" datetime="${eventDate.toISOString()}"><span class="event-date">${dateLabel}</span> · ${escapeHtml(timeLabel)}</time>
+      <time class="event-time" datetime="${eventDate.toISOString()}">${escapeHtml(timeLabel)} · ${escapeHtml(weekday)}, <strong class="event-date">${escapeHtml(dateLabel)}</strong></time>
       <p class="event-countdown" hidden><span aria-hidden="true">!</span> <span class="event-countdown-label"></span></p>
       <div class="event-meeting"></div>
       ${evt.organizer ? '<p class="event-organizer">Organized by ' + escapeHtml(evt.organizer) + '</p>' : ''}
@@ -6093,9 +6146,9 @@ function renderEventCalendar(savedEvents, groupTimezone) {
         ? '<button type="button" class="event-inline-action event-edit-instructions" title="Edit instructions" aria-haspopup="dialog">' + escapeHtml(evt.instructions) + '</button>'
         : escapeHtml(evt.instructions)) + '</p>' : ''}
       ${evt.previewOnly ? '<p class="event-preview-note">Preview sample</p>' : ''}
-      <div class="rsvp-buttons" role="group" aria-label="RSVP for ${escapeHtml(evt.title)}">
+      ${end > now ? `<div class="rsvp-buttons" role="group" aria-label="RSVP for ${escapeHtml(evt.title)}">
         ${rsvpOptions.map(([key, label, icon]) => `<button type="button" class="rsvp-btn" data-rsvp="${key}" title="${label}" aria-label="${label}" aria-pressed="${currentRsvp === key}" ${canRsvp ? '' : 'disabled'}>${eventSvg(icon)}</button>`).join('')}
-      </div>
+      </div>` : ''}
       <p class="event-response" aria-live="polite"></p>
       <dl class="rsvp-attendees"></dl>`;
     card.querySelector('.event-title-button')?.addEventListener('click', () => void openEventEditor(evt));
@@ -6198,8 +6251,13 @@ window.setRSVP = async function(eventId, status) {
   const events = getStoredArray(eventCacheKey());
   const evt = events.find(e => String(e.id) === String(eventId));
   if (evt && evt.canRsvp !== false && evt.groupName === getEffectiveGroupName() && !eventIsCanceled(evt)) {
+    if (!(getEventTimeBounds(evt, currentEventCalendarTimezone()).end > Date.now())) {
+      refreshEventCardUrgency();
+      return;
+    }
     if (!evt.rsvps) evt.rsvps = {};
     if (evt.rsvps[currentUser.authUserId] === status) return;
+    evt.confirmedRsvp ??= evt.rsvps[currentUser.authUserId] || '';
     evt.rsvps[currentUser.authUserId] = status;
     localStorage.setItem(eventCacheKey(), JSON.stringify(events));
     queueEventRsvp(evt.id, currentUser.authUserId, status);
