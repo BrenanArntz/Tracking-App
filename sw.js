@@ -1,7 +1,7 @@
 // Evangelism Tracker - Service Worker
 // Keep this simple during local development so stale app code does not
 // stick around and break the UI on repeated testing.
-const CACHE_NAME = 'evangelism-tracker-v109';
+const CACHE_NAME = 'evangelism-tracker-v116';
 const STATIC_ASSETS = [
   '',
   'index.html',
@@ -22,9 +22,10 @@ const STATIC_ASSETS = [
   'icons/favicon-32.png',
   'icons/gowitness-mark.svg',
   'icons/gowitness-wordmark.png',
-  'icons/icon-192.png',
-  'icons/icon-512.png',
-  'icons/trackerlogo.png',
+  'icons/gowitness-wordmark.svg',
+  'icons/gowitness-x02-192.png',
+  'icons/gowitness-x02-512.png',
+  'icons/gowitness-x02-180.png',
 ];
 
 const appUrl = (path) => new URL(path, self.registration.scope).toString();

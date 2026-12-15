@@ -78,5 +78,5 @@ export async function recordVoiceLocally(onInterrupt) {
     }
   }
 
-  return { cancel, transcribe };
+  return { cancel, transcribe, stream };
 }

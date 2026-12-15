@@ -39,7 +39,7 @@ if (stampSource) {
     'text-validation.mjs', 'voice-memo-fields.mjs', 'voice-transcription-worker.js',
     'voice-transcription.js',
   ];
-  const icons = ['favicon-32.png', 'gowitness-mark.svg', 'gowitness-wordmark.png', 'gowitness-wordmark.svg', 'icon-192.png', 'icon-512.png', 'trackerlogo.png'];
+  const icons = ['favicon-32.png', 'gowitness-mark.svg', 'gowitness-wordmark.png', 'gowitness-wordmark.svg', 'gowitness-x02-192.png', 'gowitness-x02-512.png', 'gowitness-x02-180.png'];
   const outputIcons = new URL('icons/', output);
   await mkdir(outputIcons, { recursive: true });
 

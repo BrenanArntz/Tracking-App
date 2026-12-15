@@ -15,9 +15,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="GoWitness">
-  <link rel="apple-touch-icon" href="icons/trackerlogo.png" sizes="180x180">
+  <link rel="apple-touch-icon" href="icons/gowitness-x02-180.png" sizes="180x180">
   
-  <link rel="stylesheet" href="style.css?v=93">
+  <link rel="stylesheet" href="style.css?v=99">
 </head>
 <body>
   <svg hidden aria-hidden="true">
@@ -125,7 +125,8 @@
   <div class="app-container">
 
     <!-- LOGIN SCREEN -->
-    <section id="auth-screen" class="screen active" aria-labelledby="sign-in-title">
+    <p id="session-loading" role="status">Loading…</p>
+    <section id="auth-screen" class="screen" aria-labelledby="sign-in-title">
       <div class="card sign-in-card">
         <header class="sign-in-header">
           <img class="login-logo" src="icons/gowitness-wordmark.png" width="1472" height="492" alt="GoWitness">
@@ -220,6 +221,9 @@
           <section class="home-welcome" aria-labelledby="home-welcome-title">
             <div class="home-welcome-heading">
               <h1 id="home-welcome-title">Go serve your king!</h1>
+              <button type="button" class="icon-button action-icon" id="home-cycle-appearance" data-cycle-appearance aria-label="Light theme. Switch to Dark.">
+                <svg aria-hidden="true"><use href="#sun-icon"/></svg>
+              </button>
               <button type="button" id="home-team-filter-button" class="home-team-filter-button" aria-haspopup="dialog" aria-controls="home-team-filter-dialog">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#team-filter-icon"/></svg>
                 <span id="home-team-filter-label">Teams</span>
@@ -347,13 +351,13 @@
                 <div class="chat-entry-name-field">
                   <label class="chat-entry-inline-field">
                     <span>Name(s)</span>
-                    <input type="text" id="person-name" placeholder="Shadrach, Meshach, and Steve" autocomplete="off" autocorrect="off" spellcheck="false" required>
+                    <textarea rows="1" data-single-line id="person-name" placeholder="Shadrach, Meshach, and Steve" autocomplete="off" autocorrect="off" spellcheck="false" required></textarea>
                   </label>
                 </div>
                 <div class="chat-entry-location-field location-autocomplete">
                   <label class="chat-entry-inline-field" for="chat-location">
                     <span>Location</span>
-                    <input type="text" id="chat-location" class="chat-location-input" data-suggestions="chat-location-suggestions" placeholder="Babel Food Court" autocomplete="off" role="combobox" aria-autocomplete="list" aria-haspopup="grid" aria-controls="chat-location-suggestions" aria-expanded="false">
+                    <textarea rows="1" data-single-line id="chat-location" class="chat-location-input" data-suggestions="chat-location-suggestions" placeholder="Babel Food Court" autocomplete="off" role="combobox" aria-autocomplete="list" aria-haspopup="grid" aria-controls="chat-location-suggestions" aria-expanded="false"></textarea>
                   </label>
                   <div id="chat-location-suggestions" class="location-suggestion-list" role="grid" aria-label="Recent locations" hidden></div>
                 </div>
@@ -612,7 +616,7 @@
               <button type="button" class="icon-button action-icon" id="open-feedback" aria-label="Send feedback" title="Send feedback" aria-haspopup="dialog">
                 <svg aria-hidden="true"><use href="#feedback-icon"/></svg>
               </button>
-              <button type="button" class="icon-button action-icon" id="cycle-appearance" aria-label="Light theme. Switch to Dark.">
+              <button type="button" class="icon-button action-icon" id="cycle-appearance" data-cycle-appearance aria-label="Light theme. Switch to Dark.">
                 <svg aria-hidden="true"><use href="#sun-icon"/></svg>
               </button>
             </div>
@@ -1491,6 +1495,15 @@
       </fieldset>
       <button type="button" class="btn outline" id="voice-memo-countdown" aria-label="Start recording now" hidden>Get ready · <span id="voice-memo-countdown-seconds" aria-hidden="true">3</span></button>
       <p id="voice-memo-clock" hidden><span aria-hidden="true"></span><time id="voice-memo-elapsed">0:00</time> / <time id="voice-memo-limit"></time></p>
+      <ul id="voice-memo-fields" hidden>
+        <li>Name?</li>
+        <li>Progress?</li>
+        <li>Notes?</li>
+        <li>Location?</li>
+        <li>When?</li>
+        <li>Chat Length?</li>
+        <li>Church?</li>
+      </ul>
       <div id="voice-memo-dictation" hidden>
         <label for="voice-memo-transcript">Transcript</label>
         <textarea id="voice-memo-transcript" rows="4" inputmode="text" enterkeyhint="done" aria-describedby="voice-memo-status"></textarea>
@@ -1573,8 +1586,8 @@
   <script src="release-history.js"></script>
   <script src="release-notes.js"></script>
   <script src="weekly-goals.js"></script>
-  <script src="app.js?v=92"></script>
-  <script src="form-fields.js"></script>
+  <script src="app.js?v=96"></script>
+  <script src="form-fields.js?v=2"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

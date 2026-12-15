@@ -76,7 +76,7 @@ function voiceDuration(text, durationOptions) {
 }
 
 function voiceDurationOption(minutes, durationOptions) {
-  if (!Number.isFinite(minutes)) return undefined;
+  if (!Number.isFinite(minutes) || minutes < 1 || minutes > 1440) return undefined;
   // The same definitions drive the button, estimates, and voice selection.
   const openEnded = durationOptions.find(([, , lowerBound, options]) => options?.openEnded && minutes > lowerBound);
   if (openEnded) return openEnded[0];
@@ -177,8 +177,10 @@ function voiceTimestamp(text, current, relativeTime, now) {
     const date = new Date(day.getTime() - minutes * 60_000);
     if (days && !minutes) {
       const clock = voiceClock(text);
+      if (!clock && Number.isFinite(date.getTime())) return localDateTime(date).slice(0, 10) + 'T';
       if (clock) date.setHours(clock.hour, clock.minute, 0, 0);
     }
+    date.setMinutes(Math.floor(date.getMinutes() / 15) * 15);
     if (Number.isFinite(date.getTime())) return localDateTime(date).slice(0, 16);
   }
 
@@ -230,8 +232,7 @@ function voiceTimestamp(text, current, relativeTime, now) {
       date = localDateTime(shiftDays(new Date(current), -1)).slice(0, 10);
       recognizedDate = true;
     } else if (spokenDate === 'today') {
-      // A casual “today” keeps the regular default unless a clock time is given.
-      recognizedDate = Boolean(clock);
+      recognizedDate = true;
     } else {
       const parsed = new Date(spokenDate + 'T12:00');
       recognizedDate = Number.isFinite(parsed.getTime()) && localDateTime(parsed).startsWith(spokenDate);
@@ -240,9 +241,10 @@ function voiceTimestamp(text, current, relativeTime, now) {
   }
   if (!recognizedDate && !clock) return undefined;
 
-  const time = clock ? [clock.hour, clock.minute].map((value) => String(value).padStart(2, '0')).join(':')
-    : current.slice(11, 16);
-  return date + 'T' + time;
+  // An unspoken component must leave the corresponding form field alone.
+  const time = clock ? [clock.hour, Math.floor(clock.minute / 15) * 15]
+    .map(value => String(value).padStart(2, '0')).join(':') : '';
+  return (recognizedDate ? date : '') + 'T' + time;
 }
 
 function voiceConversationNames(text, witnessNames, location, church) {
@@ -475,10 +477,6 @@ export function extractVoiceMemo(text, timestamp, durationOptions, now = new Dat
   let professions = count('(?:professed(?: faith)?|made (?:a )?profession of faith)\\b');
   if (numberedProgress.outcome === undefined && outcome === 7 && professions === '0') outcome = 6;
   if (hearers && professions && Number(hearers) < Number(professions)) hearers = professions = '';
-  if (outcome === 7) {
-    hearers ??= professions || '1';
-    professions ??= '1';
-  }
 
   const witnessNames = [...text.matchAll(/\b(?:witnessers?:|i was with|we were with|witness(?:ed|ing) with|my witnessers? (?:was|were)|alongside)\s+([^,.!?;]+?)(?=[,.!?;]|\s+(?:who|at|in|when|while|we)\b|$)/gi)]
     .flatMap((match) => match[1].split(/\s+and\s+/i));

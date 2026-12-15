@@ -11,6 +11,9 @@ const updateVersions = {
 
 // Record shipped changes newest first. A new release on the same day can supply its own version.
 const updateEntries = [
+  ["2026-12-15", "New chats start fresh. Field labels move out of the way as details fill in."],
+  ["2026-12-15", "Voice prompts are back. Recorded details replace matching entries and leave other fields alone."],
+  ["2026-12-15", "Double-tapping no longer zooms the page on supported touchscreens. Pinch to zoom still works."],
   ["2026-12-15", "Chat counts now appear in green in Home’s witnessing lists."],
   ["2026-12-15", "Set a weekly goal for chats or minutes, review your progress, and cheer on teammates."],
   ["2026-12-15", "Added more breathing room around the streak and goal on Home."],

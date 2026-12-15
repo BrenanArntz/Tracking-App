@@ -411,7 +411,8 @@ function showReleaseNotesIfNeeded() {
 
 document.getElementById('team-log-disclosure').addEventListener('toggle', event => {
   if (event.target.open) {
-    renderLogs();
+    // The initial disclosure toggle can run before session restoration finishes.
+    if (currentUser) renderLogs();
   } else {
     logRenderVersion++;
   }
@@ -2017,6 +2018,8 @@ function showVoiceMemoState(title, message = '', action = 'Cancel') {
   voiceMemoStatus.textContent = message;
   cancelVoiceMemo.textContent = action;
   voiceMemoParseMode.disabled = voiceSession?.phase === 'processing';
+  stopRecordingMeter(voiceSession);
+  document.getElementById('voice-memo-fields').hidden = !['dictation', 'countdown', 'recording'].includes(voiceSession?.phase);
   voiceMemoClock.hidden = true;
   voiceMemoCountdown.hidden = true;
   voiceMemoDictation.hidden = true;
@@ -2025,7 +2028,43 @@ function showVoiceMemoState(title, message = '', action = 'Cancel') {
   installVoiceMemo.hidden = true;
 }
 
+// Use only the recorder's existing stream. Native recognition uses the CSS pulse.
+function startRecordingMeter(session) {
+  const stream = session.localRecording?.stream;
+  if (!stream || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  try {
+    const context = new AudioContext();
+    session.meterContext = context;
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 512;
+    context.createMediaStreamSource(stream).connect(analyser);
+    const samples = new Float32Array(analyser.fftSize);
+    session.meterTimer = setInterval(() => {
+      if (context.state !== 'running') {
+        voiceMemoClock.classList.remove('metering');
+        return;
+      }
+      analyser.getFloatTimeDomainData(samples);
+      const rms = Math.sqrt(samples.reduce((sum, x) => sum + x * x, 0) / samples.length);
+      voiceMemoClock.classList.add('metering');
+      voiceMemoClock.style.setProperty('--mic-scale', 1 + Math.min(.55, rms * 6));
+    }, 80);
+  } catch {
+    stopRecordingMeter(session);
+  }
+}
+
+function stopRecordingMeter(session) {
+  if (!session?.meterContext) return;
+  clearInterval(session.meterTimer);
+  void session.meterContext.close().catch(() => {});
+  session.meterContext = null;
+  voiceMemoClock.classList.remove('metering');
+  voiceMemoClock.style.removeProperty('--mic-scale');
+}
+
 function releaseVoiceSession(session) {
+  stopRecordingMeter(session);
   clearInterval(session.clock);
   clearTimeout(session.timeout);
   session.parser?.abort();
@@ -2070,36 +2109,46 @@ function showKeyboardDictation(session, focusTranscript = false) {
 }
 
 function applyVoiceMemo(result) {
-  const setValue = (id, value, shouldReplace = (field) => !field.value.trim()) => {
+  const setText = (id, value) => {
+    if (typeof value !== 'string' || !value.trim()) return;
     const field = document.getElementById(id);
-    if (value === undefined || value === '' || !shouldReplace(field)) return;
-    field.value = String(value);
+    field.value = value.trim();
+    field.dispatchEvent(new Event('input', { bubbles: true }));
   };
-  setValue('person-name', result.person);
-  if (!chatLocationEdited && result.location) {
-    newChatLocationInput.value = result.location;
-    chatLocationEdited = true;
-  }
-  setValue('chat-church', result.church);
-  if (result.outcome !== undefined) {
+  setText('person-name', result.person);
+  setText('chat-location', result.location);
+  closeChatLocationSuggestions(newChatLocationInput);
+  setText('chat-church', result.church);
+  setText('chat-notes', result.notes.join(' '));
+
+  if (Number.isInteger(result.outcome) && result.outcome >= 0 && result.outcome <= 8) {
     chatProgressSelect.value = String(result.outcome);
     chatProgressSelect.dispatchEvent(new Event('change', { bubbles: true }));
   }
-  const setDefaultCount = (id, value) => {
-    if (Number(value) >= 1) setValue(id, Math.min(100, Math.trunc(Number(value))), field => field.value === '1');
+  const setCount = (id, value) => {
+    const field = document.getElementById(id);
+    const count = Number(value);
+    if (!Number.isInteger(count) || count < Number(field.min) || count > Number(field.max)) return;
+    field.value = String(count);
+    return field;
   };
-  setDefaultCount('heard-gospel-count', result.hearers);
-  setDefaultCount('professed-count', result.professions);
-  syncWitnessProfessionCounts();
+  const heard = setCount('heard-gospel-count', result.hearers);
+  const professed = setCount('professed-count', result.professions);
+  if (heard || professed) syncWitnessProfessionCounts(professed || heard);
 
   if (result.occurredAt) {
     const [date, time] = result.occurredAt.split('T');
-    setValue('chat-date', date, field => !field.value || field.value === chatDateDefault);
-    setValue('chat-time', time, field => !field.value || field.value === chatTimeDefault);
+    if (date) {
+      document.getElementById('chat-date').value = date;
+      chatDateDefault = '';
+    }
+    if (time) {
+      document.getElementById('chat-time').value = time;
+      chatTimeDefault = '';
+    }
     renderChatDateTime();
-    autofillChatLocation();
   }
-  if (result.duration && chatDurationSelect.selectedIndex === 0) {
+  if (result.duration && Array.from(chatDurationSelect.options).some(option => option.value === result.duration)) {
     chatDurationSelect.value = result.duration;
     renderChatDuration();
   }
@@ -2107,7 +2156,7 @@ function applyVoiceMemo(result) {
   if (result.witnessNames.length) {
     const group = getEffectiveGroupName();
     const members = getStoredArray('evangelism_team').filter(member => member.groupName === group);
-    const selected = [...document.querySelectorAll('#evangelists-checkbox-group input:checked')].map(input => input.value);
+    const selected = [];
     for (const name of result.witnessNames) {
       const query = normalizeChatParticipant(name.replace(/^@/, ''));
       if (!query) continue;
@@ -2117,17 +2166,9 @@ function applyVoiceMemo(result) {
       });
       if (matches.length === 1) selected.push(matches[0].authUserId || matches[0].name);
     }
-    if (selected.length) renderEvangelistCheckboxes(undefined, selected);
+    if (selected.length) renderEvangelistCheckboxes(undefined, [currentUser.authUserId, ...selected]);
   }
 
-  const notes = document.getElementById('chat-notes');
-  const noteKey = (value) => value.trim().replace(/\.+$/, '').toLowerCase();
-  const knownNotes = new Set(notes.value.split(/[.\n]+/).map(noteKey));
-  const additions = result.notes.filter(note => !knownNotes.has(noteKey(note)));
-  if (additions.length) {
-    notes.value = [notes.value.trimEnd(), additions.join(' ')].filter(Boolean).join('\n');
-    notes.dispatchEvent(new Event('input', { bubbles: true }));
-  }
   voiceMemo.close();
 }
 
@@ -2235,6 +2276,7 @@ function showVoiceRecording(session) {
   showVoiceMemoState('Recording your chat details');
   document.getElementById('voice-memo-elapsed').textContent = '0:00';
   voiceMemoClock.hidden = false;
+  startRecordingMeter(session);
   finishVoiceMemo.hidden = false;
   const startedAt = performance.now();
   session.clock = setInterval(() => {
@@ -2618,8 +2660,7 @@ logoutBtn.addEventListener('click', async () => {
   weeklyGoals.clear();
   homeStreakHistory = null;
   renderHomeStreak();
-  clearTimeout(chatLocationExpiration);
-  document.getElementById('person-name').value = '';
+  resetNewChat();
   invalidateAdminAccountSetupStatuses();
   adminGroupState.dirty = true;
   adminGroupState.initialized = false;
@@ -2703,7 +2744,10 @@ async function restoreSavedSession() {
   }
 }
 
-restoreSavedSession();
+restoreSavedSession().finally(() => {
+  document.getElementById('session-loading')?.remove();
+  if (!dashboardScreen.classList.contains('active')) authScreen.classList.add('active');
+});
 
 async function showDashboard() {
   if (!currentUser) {
@@ -2712,11 +2756,15 @@ async function showDashboard() {
 
   renderHomeStreak();
   restoreAppearance(currentUser.authUserId);
+  document.getElementById('session-loading')?.remove();
   authScreen.classList.remove('active');
   dashboardScreen.classList.add('active');
+  switchTab('tab-home');
 
   const effectiveGroup = getEffectiveGroupName();
+  const signedInUser = currentUser;
   const team = await loadTeamDataFromSupabase();
+  if (currentUser !== signedInUser) return;
   initializeDashboardTeamFilter();
 
   userDisplayName.textContent = currentUser.name;
@@ -2736,6 +2784,7 @@ async function showDashboard() {
   const canRenameTeam = isSuper || isDirector || isDirectorView;
   const canChangeTimezone = isSuper || isDirector;
   const groupTimezone = await getEffectiveGroupTimezone();
+  if (currentUser !== signedInUser) return;
 
   // Nav Visibility
   navTeamTab.style.display = 'inline-block';
@@ -2757,16 +2806,11 @@ async function showDashboard() {
   memberRoleSelect.closest('.form-group').style.display = isAdmin ? 'none' : 'flex';
   if (isAdmin) memberRoleSelect.value = 'member';
 
-  // Default dates
-  chatLocationEdited = false;
-  await refreshChatDateDefault(true);
-  autofillChatLocation();
-  document.getElementById('heard-gospel-count').value = 1;
-  document.getElementById('professed-count').value = 1;
-  syncLogCounters(false);
-
-  switchTab('tab-home');
-  renderEvangelistCheckboxes();
+  // A new chat initializes when opened, even if dashboard data is still loading.
+  if (document.getElementById('tab-tracker').classList.contains('active')) {
+    const selected = Array.from(newChatForm.querySelectorAll('#evangelists-checkbox-group input:checked'), input => input.value);
+    renderEvangelistCheckboxes(undefined, selected);
+  }
   await renderLogs();
   await renderCalendar();
   const pendingRsvpsSynced = await syncPendingEventRsvps();
@@ -2869,6 +2913,9 @@ document.addEventListener('click', (event) => {
 
 function switchTab(tabId) {
   if (tabId === 'tab-admin' && currentUser?.role !== 'super_admin') return;
+  if (tabId !== 'tab-tracker' && document.getElementById('tab-tracker').classList.contains('active')) {
+    resetNewChat();
+  }
   tabBtns.forEach(b => b.classList.remove('active'));
   tabContents.forEach(c => c.classList.remove('active'));
 
@@ -3539,8 +3586,7 @@ const appearances = [
   { theme: 'charcoal', name: 'Charcoal Dark', icon: '#charcoal-dark-icon' },
   { theme: 'classic', name: 'Classic Dark', icon: '#classic-dark-icon' }
 ];
-const appearanceButton = document.getElementById('cycle-appearance');
-const appearanceIcon = appearanceButton.querySelector('use');
+const appearanceButtons = document.querySelectorAll('[data-cycle-appearance]');
 const appearanceStorageKey = 'evangelism_theme';
 let appearanceIndex = 0;
 
@@ -3551,10 +3597,12 @@ function renderAppearance() {
   root.dataset.theme = theme;
   document.querySelector('meta[name="theme-color"]')
     ?.setAttribute('content', getComputedStyle(root).getPropertyValue('--wash').trim());
-  appearanceIcon.setAttribute('href', icon);
   const description = `${name} theme. Switch to ${next.name}.`;
-  appearanceButton.setAttribute('aria-label', description);
-  appearanceButton.title = description;
+  for (const button of appearanceButtons) {
+    button.querySelector('use').setAttribute('href', icon);
+    button.setAttribute('aria-label', description);
+    button.title = description;
+  }
 }
 
 function restoreAppearance(accountId) {
@@ -3567,14 +3615,16 @@ function restoreAppearance(accountId) {
   localStorage.setItem(appearanceStorageKey, appearances[appearanceIndex].theme);
 }
 
-restoreAppearance();
-appearanceButton.addEventListener('click', () => {
+function cycleAppearance() {
   appearanceIndex = (appearanceIndex + 1) % appearances.length;
   renderAppearance();
   const { theme } = appearances[appearanceIndex];
   localStorage.setItem(appearanceStorageKey, theme);
   if (currentUser?.authUserId) localStorage.setItem(`${appearanceStorageKey}:${currentUser.authUserId}`, theme);
-});
+}
+
+restoreAppearance();
+for (const button of appearanceButtons) button.addEventListener('click', cycleAppearance);
 
 function updateChatProgressTrigger(prefix = '') {
   const progress = document.getElementById(prefix + 'chat-progress').value;
@@ -3617,8 +3667,56 @@ function renderChatDuration(prefix = '') {
   document.getElementById(prefix + 'chat-duration-trigger').setAttribute('aria-label', `Chat length: ${label}. Show next length`);
 }
 
+const newChatName = document.getElementById('person-name');
+newChatName.addEventListener('invalid', () => newChatName.setAttribute('aria-invalid', 'true'));
+newChatName.addEventListener('input', () => newChatName.removeAttribute('aria-invalid'));
+
+let newChatVersion = 0;
+function resetNewChat() {
+  newChatVersion++;
+  newChatForm.reset();
+  closeChatLocationSuggestions(newChatLocationInput);
+  showChurchSuggestions(false);
+  voiceMemoTranscript.value = '';
+  renderChatDateTime();
+  clearTimeout(chatLocationExpiration);
+  newChatName.removeAttribute('aria-invalid');
+  chatLocationEdited = false;
+  updateChatProgressTrigger();
+  renderChatDuration();
+  document.getElementById('heard-gospel-count').value = 1;
+  document.getElementById('professed-count').value = 1;
+  document.getElementById('chat-photo-delete').value = 'false';
+  document.getElementById('additional-evangelists').value = '';
+  toggleAdditionalEvangelists(false, false);
+  document.getElementById('clear-chat-photo').style.display = 'none';
+  syncLogCounters(false);
+  const witnessPicker = document.getElementById('chat-entry-participants');
+  const witnessToggle = document.getElementById('toggle-evangelists');
+  if (witnessPicker && witnessToggle) {
+    witnessPicker.hidden = true;
+    witnessToggle.setAttribute('aria-expanded', 'false');
+    witnessToggle.setAttribute('aria-label', 'Add witnesses');
+    witnessToggle.title = 'Add witnesses';
+  }
+}
+
+window.addEventListener('pageshow', event => {
+  if (event.persisted && document.getElementById('tab-tracker').classList.contains('active')) {
+    voiceMemo.close();
+    chatProgressPicker.close();
+    chatDateTimePicker.close();
+    switchTab('tab-home');
+  }
+});
+
 function openChatProgressPicker(prefix = '') {
   if (chatProgressPicker.open) return;
+  if (!prefix && !document.getElementById('tab-tracker').classList.contains('active')) {
+    resetNewChat();
+    renderEvangelistCheckboxes();
+    void refreshChatDateDefault().then(autofillChatLocation);
+  }
   chatProgressTarget = prefix;
   document.getElementById('voice-from-progress').hidden = Boolean(prefix);
   const current = document.getElementById(prefix + 'chat-progress').value;
@@ -3634,7 +3732,9 @@ async function refreshChatDateDefault(force = false) {
   const timeInput = document.getElementById('chat-time');
   if (!dateInput || !timeInput) return;
 
+  const version = newChatVersion;
   const timezone = await getEffectiveGroupTimezone();
+  if (version !== newChatVersion) return;
   chatDateDefaultTimezone = timezone;
   const now = new Date();
   const parts = getTimezoneDateParts(now, timezone);
@@ -3714,13 +3814,13 @@ for (const prefix of ['', 'edit-']) {
   const choose = value => {
     field.value = value;
     field.dispatchEvent(new Event('input', { bubbles: true }));
-    heading.focus({ preventScroll: true });
+    field.focus({ preventScroll: true });
     showOptions(false);
   };
   const dismiss = value => {
     dismissSuggestion('church', value);
     showOptions(true);
-    (options.querySelector('.suggestion-choice') || heading).focus({ preventScroll: true });
+    (options.querySelector('.suggestion-choice') || field).focus({ preventScroll: true });
   };
   const showOptions = show => {
     if (show) {
@@ -3733,7 +3833,7 @@ for (const prefix of ['', 'edit-']) {
   heading.addEventListener('click', () => showOptions(options.hidden));
   for (const type of ['focus', 'click']) {
     field.addEventListener(type, () => {
-      if (chatPointerCanHover.matches) showOptions(true);
+      if (chatPointerCanHover.matches || field.value) showOptions(true);
     });
   }
   row.addEventListener('focusout', event => {
@@ -3747,7 +3847,7 @@ for (const prefix of ['', 'edit-']) {
     } else if (event.key === 'Escape' && !options.hidden) {
       event.preventDefault();
       showOptions(false);
-      if (options.contains(event.target)) heading.focus();
+      if (options.contains(event.target)) (field.value ? field : heading).focus();
     }
   });
   document.addEventListener('click', event => {
@@ -3792,6 +3892,12 @@ function chatLocationEvents(events, { group, userId, timezone }) {
   });
 }
 
+// Programmatic changes need a resize without triggering typing or suggestions.
+function setChatText(field, value) {
+  field.value = value.replace(/\r\n?|\n/g, ' ');
+  field.dispatchEvent(new Event('autosize', { bubbles: true }));
+}
+
 function autofillChatLocation() {
   clearTimeout(chatLocationExpiration);
   if (chatLocationEdited || !currentUser) return;
@@ -3808,7 +3914,7 @@ function autofillChatLocation() {
   const outing = events.filter(event => event.dayStart <= chatTime && Math.max(now, chatTime) < event.end)
     .sort((first, second) => distance(first) - distance(second) || first.start - second.start)[0];
   if (outing) {
-    newChatLocationInput.value = outing.title;
+    setChatText(newChatLocationInput, outing.title);
     chatLocationExpiration = setTimeout(autofillChatLocation, Math.min(outing.end - now, 2147483647));
     return;
   }
@@ -3821,7 +3927,7 @@ function autofillChatLocation() {
   const usable = previous?.location && expiresAt > now
     && !endedOuting && !dismissedSuggestions('location').has(previousLocation);
   const nextLocation = usable ? previous.location : '';
-  if (newChatLocationInput.value !== nextLocation) newChatLocationInput.value = nextLocation;
+  if (newChatLocationInput.value !== nextLocation) setChatText(newChatLocationInput, nextLocation);
   if (usable) chatLocationExpiration = setTimeout(autofillChatLocation, expiresAt - now);
 }
 
@@ -3879,7 +3985,7 @@ function showChatLocationSuggestions(input, search = '') {
 }
 
 function chooseChatLocation(input, value) {
-  input.value = value;
+  setChatText(input, value);
   if (input === newChatLocationInput) chatLocationEdited = true;
   input.focus({ preventScroll: true });
   closeChatLocationSuggestions(input);
@@ -3948,7 +4054,9 @@ document.addEventListener('keydown', event => {
 });
 
 document.addEventListener('pointerdown', event => {
-  if (event.target.closest('.location-autocomplete .location-suggestion')) event.preventDefault();
+  // Keep focus in Location until the tap clicks the choice or ×. On iOS,
+  // losing focus can hide the list before the button receives its click.
+  if (event.target.closest('.location-autocomplete .suggestion-row button')) event.preventDefault();
 });
 
 document.addEventListener('focusout', event => {
@@ -3978,7 +4086,7 @@ document.getElementById('edit-chat-date').addEventListener('change', event => {
     item.groupName === getEffectiveGroupName() && !eventIsCanceled(item) && item.datetime
     && formatDateForTimezone(new Date(item.datetime), item.timezone || getBrowserTimezone()) === date
   ));
-  if (matchingEvent?.title) document.getElementById('edit-chat-location').value = matchingEvent.title;
+  if (matchingEvent?.title) setChatText(document.getElementById('edit-chat-location'), matchingEvent.title);
 });
 document.getElementById('show-additional-evangelists').addEventListener('click', () => {
   const input = document.getElementById('additional-evangelists');
@@ -4086,23 +4194,14 @@ document.getElementById('tracker-form').addEventListener('submit', async (e) => 
   }
   const saveAndContinue = e.submitter?.value === 'another';
 
+  const version = newChatVersion;
   await refreshChatDateDefault();
+  if (version !== newChatVersion) return;
 
   const selectedEvangelists = Array.from(
     document.getElementById('evangelists-checkbox-group').querySelectorAll('input[type="checkbox"]:checked')
   ).map(cb => cb.value);
   const additionalEvangelists = getTypedEvangelistNames(document.getElementById('additional-evangelists').value);
-
-  const photoInput = document.getElementById('chat-photo');
-  let photoData = '';
-
-  if (photoInput && photoInput.files && photoInput.files[0]) {
-    photoData = await uploadPhotoToStorage(photoInput.files[0], 'chat_photos');
-  }
-
-  if (document.getElementById('chat-photo-delete').value === 'true') {
-    photoData = '';
-  }
 
   const targetGroup = getEffectiveGroupName();
   const heardGospelCount = Number(document.getElementById('heard-gospel-count').value || 1);
@@ -4125,9 +4224,15 @@ document.getElementById('tracker-form').addEventListener('submit', async (e) => 
     progress: progress,
     heardGospelCount: progress >= 4 && progress <= 7 ? heardGospelCount : 0,
     professedCount: progress === 7 ? professedCount : 0,
-    photo: photoData,
+    photo: '',
     notes: document.getElementById('chat-notes').value
   };
+  // Capture the form before the upload, which may finish after navigation.
+  const photo = document.getElementById('chat-photo').files?.[0];
+  if (photo && document.getElementById('chat-photo-delete').value !== 'true') {
+    newLog.photo = await uploadPhotoToStorage(photo, 'chat_photos');
+    if (currentUser?.authUserId !== newLog.authorId) return;
+  }
 
   // Try to save to Supabase first
   const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
@@ -4170,31 +4275,21 @@ document.getElementById('tracker-form').addEventListener('submit', async (e) => 
   const logs = JSON.parse(localStorage.getItem('evangelism_logs') || '[]');
   logs.unshift(newLog);
   localStorage.setItem('evangelism_logs', JSON.stringify(logs));
-  document.getElementById('tracker-form').reset();
-  chatLocationEdited = false;
-  updateChatProgressTrigger();
-  await refreshChatDateDefault(true);
-  renderChatDuration();
-  autofillChatLocation();
-  document.getElementById('heard-gospel-count').value = 1;
-  document.getElementById('professed-count').value = 1;
-  document.getElementById('chat-photo-delete').value = 'false';
-  document.getElementById('additional-evangelists').value = '';
-  toggleAdditionalEvangelists(false, false);
-  document.getElementById('clear-chat-photo').style.display = 'none';
-  syncLogCounters(false);
-  renderEvangelistCheckboxes();
-  const witnessPicker = document.getElementById('chat-entry-participants');
-  const witnessToggle = document.getElementById('toggle-evangelists');
-  if (witnessPicker && witnessToggle) {
-    witnessPicker.hidden = true;
-    witnessToggle.setAttribute('aria-expanded', 'false');
-    witnessToggle.setAttribute('aria-label', 'Add witnesses');
-    witnessToggle.title = 'Add witnesses';
+  if (version !== newChatVersion) {
+    await renderLogs();
+    return;
+  }
+  resetNewChat();
+  const nextVersion = newChatVersion;
+  if (saveAndContinue) {
+    renderEvangelistCheckboxes();
+    await refreshChatDateDefault();
+    autofillChatLocation();
   }
   await renderLogs();
   void renderTeamAchievements(getStoredArray('evangelism_logs'));
   await renderWitnessesToday();
+  if (nextVersion !== newChatVersion) return;
   if (saveAndContinue) {
     switchTab('tab-tracker');
     document.getElementById('person-name').focus({ preventScroll: true });
@@ -4220,7 +4315,6 @@ for (const prefix of ['', 'edit-']) {
 }
 
 document.getElementById('cancel-new-chat')?.addEventListener('click', () => {
-  document.getElementById('person-name').value = '';
   switchTab('tab-home');
 });
 
@@ -4939,11 +5033,11 @@ function openChatEditor(log, rights, sourceDialog) {
   showChurchSuggestions(false, 'edit-');
   closeChatLocationSuggestions(document.getElementById('edit-chat-location'));
   document.getElementById('edit-chat-title').textContent = log.name ? 'Edit ' + log.name : 'Edit conversation';
-  document.getElementById('edit-person-name').value = log.name;
+  setChatText(document.getElementById('edit-person-name'), log.name || '');
   document.getElementById('edit-chat-date').value = log.date;
   document.getElementById('edit-chat-time').value = log.chatTime || '';
   document.getElementById('edit-chat-duration').value = log.chatDuration || '';
-  document.getElementById('edit-chat-location').value = log.location || '';
+  setChatText(document.getElementById('edit-chat-location'), log.location || '');
   document.getElementById('edit-chat-church').value = log.church || '';
   const progress = document.getElementById('edit-chat-progress');
   progress.value = String(log.progress || 0);

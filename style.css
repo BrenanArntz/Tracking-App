@@ -212,6 +212,9 @@ dialog:modal,
 .modal.active,
 .modal.active * { user-select: text; }
 
+/* Suppress double-tap zoom even inside nested scrollers. Keep scrolling and pinch zoom. */
+* { touch-action: manipulation; }
+
 html, body {
   margin: 0;
   min-height: 100%;
@@ -246,6 +249,7 @@ label:has(input:is([type="checkbox"], [type="radio"], [type="file"]):enabled) {
   padding: 24px 16px 96px;
 }
 
+#session-loading { margin: 12vh auto; text-align: center; color: var(--muted); }
 .screen {
   display: none;
 }
@@ -298,9 +302,14 @@ label:has(input:is([type="checkbox"], [type="radio"], [type="file"]):enabled) {
   min-width: 0;
 }
 
+/* Use the two-tone white wordmark only on dark surfaces. */
+:root:is([data-theme="dark"], [data-theme="charcoal"], [data-theme="classic"]) :is(.app-wordmark, .login-logo) {
+  content: url("icons/gowitness-wordmark.svg");
+}
+
 .app-wordmark {
   display: block;
-  width: clamp(4.5rem, 16.8vw, 5.8rem);
+  width: clamp(4.95rem, 18.48vw, 6.38rem);
   height: auto;
 }
 
@@ -1120,10 +1129,6 @@ textarea {
 .chat-reaction-summary-item {
   position: relative;
   display: inline-flex;
-}
-
-.chat-reaction-summary-btn {
-  touch-action: manipulation;
 }
 
 .chat-reaction-voters {
@@ -3534,6 +3539,7 @@ select option { background: var(--bg-elevated); color: var(--text-primary); }
 .chat-entry-form { display: grid; gap: .45rem; }
 .chat-entry-form .form-group { min-width: 0; margin: 0; gap: .35rem; }
 .chat-entry-form label,
+.chat-entry-church-field > button,
 .chat-entry-participants legend { color: var(--text-secondary); font-size: .82rem; font-weight: 650; }
 .chat-entry-outcome-row { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; align-items: center; gap: .25rem; }
 .chat-entry-outcome { grid-column: 2; display: flex; justify-content: center; min-width: 0; }
@@ -3601,6 +3607,16 @@ select option { background: var(--bg-elevated); color: var(--text-primary); }
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 10%, transparent);
 }
 .chat-entry-inline-field > span:first-child { flex: none; }
+/* Keep labels in the accessibility tree without reserving a flex gap. */
+.chat-entry-inline-field:has(> :is(input, textarea):not(:placeholder-shown)) > span:first-child {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.chat-entry-church-field:has(> input:not(:placeholder-shown)) > button { display: none; }
+:root #person-name:focus:not([aria-invalid="true"]) { outline: none !important; }
 .chat-entry-inline-field :is(input, textarea) {
   flex: 1;
   width: 100%;
@@ -3612,7 +3628,14 @@ select option { background: var(--bg-elevated); color: var(--text-primary); }
 }
 .chat-entry-inline-field :is(input, textarea):focus { border: 0; box-shadow: none; }
 .chat-entry-name-location .location-autocomplete { flex: 1; min-width: 0; }
-.chat-entry-name-location .location-autocomplete input { width: 100%; }
+/* Keep each suggestion list anchored to its own field as the other grows. */
+.chat-entry-name-location { align-items: start; }
+.chat-entry-name-location textarea {
+  line-height: 1.5;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.chat-entry-name-location textarea::placeholder { white-space: nowrap; }
 .chat-entry-photo-trigger,
 .chat-entry-photo-remove {
   display: grid;
@@ -3662,9 +3685,7 @@ select option { background: var(--bg-elevated); color: var(--text-primary); }
   padding: 0;
   border: 0;
   background: transparent;
-  color: inherit;
-  font: inherit;
-  font-weight: 650;
+  font-family: inherit;
   text-align: start;
 }
 .chat-entry-form :is(.chat-field-options, .location-suggestion-list) {
@@ -3726,7 +3747,7 @@ select option { background: var(--bg-elevated); color: var(--text-primary); }
   border-radius: 8px;
   background: var(--paper);
 }
-:root[data-theme] .chat-entry-form label { font-size: .9rem; }
+:root[data-theme] .chat-entry-form :is(label, .chat-entry-church-field > button) { font-size: .9rem; }
 :root[data-theme] .chat-entry-inline-field:focus-within {
   border-color: var(--green);
   box-shadow: none;
@@ -3994,6 +4015,25 @@ select option { background: var(--bg-elevated); color: var(--text-primary); }
   gap: .35rem;
   margin-top: .65rem;
   font-variant-numeric: tabular-nums;
+}
+#voice-memo-fields {
+  width: fit-content;
+  margin: .65rem auto 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: .875rem;
+  text-align: start;
+}
+@keyframes recording-pulse { to { transform: scale(1.25); opacity: .7; } }
+@media (prefers-reduced-motion: no-preference) {
+  #voice-memo[open] #voice-memo-clock:not([hidden]) > span {
+    transform: scale(var(--mic-scale, 1));
+    transition: transform 90ms;
+  }
+  #voice-memo[open] #voice-memo-clock:not([hidden], .metering) > span {
+    animation: recording-pulse .85s ease-in-out infinite alternate;
+  }
 }
 #voice-memo-clock { font-variant-numeric: tabular-nums; }
 #voice-memo-clock > span { display: inline-block; width: .55rem; height: .55rem; margin-inline-end: .35rem; border-radius: 50%; background: var(--recording-indicator); }
@@ -4394,7 +4434,9 @@ select option { background: var(--bg-elevated); color: var(--text-primary); }
 :root[data-theme] .home-welcome {
   margin: .25rem 0 1rem;
 }
+.home-welcome-heading [data-cycle-appearance] { margin-inline-start: auto; flex: none; }
 .home-welcome-heading h1 {
+  text-wrap: balance;
   margin: 0;
   color: var(--text-primary);
   font-family: Georgia, "Times New Roman", serif;
@@ -5095,7 +5137,7 @@ select option { background: var(--bg-elevated); color: var(--text-primary); }
 :root[data-theme] .chat-entry-counts { gap: .7rem clamp(1rem, 5vw, 3rem); }
 :root[data-theme] .chat-entry-counts .form-group { gap: .25rem; }
 :root[data-theme] .chat-entry-name-location { gap: .45rem; }
-:root[data-theme] .chat-entry-inline-field > span:first-child { line-height: 1.35; }
+:root[data-theme] .chat-entry-inline-field > :is(span, button):first-child { line-height: 1.35; }
 :root[data-theme] .chat-entry-notes-field { align-items: center; }
 :root[data-theme] .chat-entry-notes-field > span:first-child { align-self: center; line-height: 1.35; }
 :root[data-theme] .chat-entry-notes-field textarea {
@@ -5117,8 +5159,8 @@ select option { background: var(--bg-elevated); color: var(--text-primary); }
 :root[data-theme] .chat-entry-photo-trigger svg { stroke-width: 1.7; }
 :root[data-theme] .chat-entry-photo-trigger:hover { background: transparent; }
 :root[data-theme] .chat-entry-church-row { align-items: stretch; }
-:root[data-theme] .chat-entry-church-row .chat-entry-photo-field { align-self: stretch; align-items: stretch; }
-:root[data-theme] .chat-entry-church-row .chat-entry-photo-trigger { height: auto; min-height: 100%; }
+:root[data-theme] :is(.chat-entry-name-field, .chat-entry-church-row) .chat-entry-photo-field { align-self: stretch; align-items: stretch; }
+:root[data-theme] :is(.chat-entry-name-field, .chat-entry-church-row) .chat-entry-photo-trigger { height: auto; min-height: 100%; }
 :root[data-theme] .chat-entry-save { width: 42px; min-width: 42px; max-width: 42px; flex: 0 0 42px; }
 :root[data-theme] .chat-entry-save-actions { display: flex; align-items: center; }
 :root[data-theme] .chat-entry-witness-toggle,

@@ -2,8 +2,24 @@
   function resizeTextarea(field) {
     if (!field.getClientRects().length) return;
     field.style.height = 'auto';
+    // A long placeholder should never enlarge an empty single-line field.
+    if (field.hasAttribute('data-single-line') && !field.value) return;
     field.style.height = `${field.scrollHeight + field.offsetHeight - field.clientHeight}px`;
   }
+
+  // Allow visual wrapping without storing line breaks. Keep Enter available
+  // to the location picker, and normalize pasted or dictated text before search.
+  document.addEventListener('beforeinput', event => {
+    if (event.target.matches('textarea[data-single-line]') &&
+        ['insertLineBreak', 'insertParagraph'].includes(event.inputType)) event.preventDefault();
+  });
+  document.addEventListener('input', ({ target }) => {
+    if (!target.matches('textarea[data-single-line]') || !target.value.includes('\n')) return;
+    const { selectionStart, selectionEnd } = target;
+    target.value = target.value.replaceAll('\n', ' ');
+    target.setSelectionRange(selectionStart, selectionEnd);
+  }, true);
+  document.addEventListener('autosize', ({ target }) => resizeTextarea(target));
 
   // Width changes cover rotation and fields populated before their dialog opens.
   const textareaWidths = new WeakMap();
