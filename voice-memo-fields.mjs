@@ -26,7 +26,8 @@ function spokenNumber(value) {
 }
 
 const numberedProgressPattern = new RegExp('\\b(?:'
-  + '(progress(?:\\s+(?:is|was))?)\\b\\s*[:,\\-]?\\s*(?:number\\s*#?\\s*)?|'
+  + String.raw`((?:(?:set|change|update)\s+(?:the\s+)?)?progress)\b[\s,:-]*`
+  + String.raw`(?:(?:level|option|step)\s+)?(?:(?:is|was|to|at)\s+)?(?:(?:at|a)\s+)?(?:number\s*)?#?\s*|`
   + '((?:(?:he|she|they|it|who)\\s+(?:is|was|are|were)\\s+(?:a\\s+)?|(?:got|made it)\\s+to\\s+))?number\\s*#?\\s*)'
   + '([0-8]|' + voiceNumbers.slice(0, 9).join('|') + ')\\b(?![.:/\\-]\\d)', 'gi');
 
@@ -36,8 +37,8 @@ function readNumberedVoiceProgress(transcript) {
     const before = transcript.slice(0, index);
     const after = transcript.slice(index + phrase.length);
     if (/\b(?:not|never|wasn['’]t|isn['’]t)(?:\s+a)?\s*$/i.test(before)) return phrase;
-    if (!label && !subject && (/\b(?:address|apartment|booth|bus|exit|gate|house|phone|question|room|route|seat|table|unit)\s*$/i.test(before)
-      || /^\s+(?:minutes?|hours?|days?|people|persons?)\b/i.test(after))) return phrase;
+    if (/^\s+(?:minutes?|hours?|days?|people|persons?)\b/i.test(after)) return phrase;
+    if (!label && !subject && /\b(?:address|apartment|booth|bus|exit|gate|house|phone|question|room|route|seat|table|unit)\s*$/i.test(before)) return phrase;
     outcome = spokenNumber(number);
     return ', ';
   });

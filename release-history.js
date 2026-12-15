@@ -11,6 +11,10 @@ const updateVersions = {
 
 // Record shipped changes newest first. A new release on the same day can supply its own version.
 const updateEntries = [
+  ["2026-12-15", "Add a Chat starts a fresh draft after you choose progress. Use the progress button inside a chat to keep your entries."],
+  ["2026-12-15", "Pull down on Home to refresh without clearing the dashboard. Retry if your connection drops."],
+  ["2026-12-15", "Say progress zero through eight in a voice memo to replace the selected progress level."],
+  ["2026-12-15", "Press Enter to move through a new chat. Enter in Church dismisses the keyboard so you can review before saving."],
   ["2026-12-15", "Look for the chat bubble with a plus on Home and in the bottom navigation to log a chat."],
   ["2026-12-15", "Voice autofill recognizes spoken field labels and shows a waveform while filling in your chat."],
   ["2026-12-15", "Home opens sooner while chat history and events load in the background."],

@@ -83,3 +83,27 @@ test('reordered labels and ordinary words inside notes', () => {
     assert.deepEqual(result.notes, ['She goes to church every week and shared her location with me.']);
   }
 });
+
+test('spoken progress overrides conflicting AI choices at every picker level', () => {
+  const words = 'zero one two three four five six seven eight'.split(' ');
+  for (const [level, word] of words.entries()) {
+    for (const cue of [`progress ${level}`, `progress ${word}`, `progress level is ${word}`, `change the progress to #${level}`]) {
+      const transcript = `Name Alex ${cue} notes receptive`;
+      const ai = normalizeGeminiVoiceMemo({ outcome: (level + 1) % 9 }, durations, transcript, reference);
+      for (const result of [local(transcript), ai]) {
+        assert.equal(result.outcome, level, cue);
+        assert.equal(result.person, 'Alex', cue);
+        assert.deepEqual(result.notes, ['Receptive.'], cue);
+      }
+    }
+  }
+});
+
+test('the last valid progress cue wins and unrelated numbers are ignored', () => {
+  assert.equal(local('Progress 5, actually progress zero').outcome, 0);
+  assert.equal(local('Progress was a number eight').outcome, 8);
+  for (const text of ['Notes two people', 'Progress nine', 'Progress 12', 'Progress 3:30', 'Room number 4', 'Progress two minutes']) {
+    assert.equal(local(text).outcome, undefined, text);
+    assert.equal(normalizeGeminiVoiceMemo({}, durations, text, reference).outcome, undefined, text);
+  }
+});

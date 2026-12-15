@@ -140,7 +140,7 @@ const weeklyGoals = (() => {
             ? 'Your goal changed on another device. Close and reopen to see it.'
             : 'Could not save your changes. Try again.';
           if (error.code === '40001') refresh();
-        } else {
+        } else if (!snapshot) {
           rendered = null;
           home.hidden = false;
           home.innerHTML = '<div class="weekly-row">Weekly goals unavailable. <button data-goal="retry">Retry</button></div>';

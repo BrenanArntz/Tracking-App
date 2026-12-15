@@ -783,7 +783,7 @@ async function loadDashboardChatPages(makeQuery) {
   }
 }
 
-async function loadChatLogsFromSupabase() {
+async function loadChatLogsFromSupabase({ requireFresh = false } = {}) {
   const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
   if (!supabase) return getStoredArray('evangelism_logs');
   const user = currentUser;
@@ -801,6 +801,7 @@ async function loadChatLogsFromSupabase() {
 
     if (currentUser !== user) return [];
     if (error || !data) {
+      if (requireFresh) throw error || new Error('Missing chat data');
       console.warn('Supabase chat log query failed:', error ? error.message : 'No data returned.');
       return getStoredArray('evangelism_logs');
     }
@@ -832,6 +833,7 @@ async function loadChatLogsFromSupabase() {
     return mapped;
   } catch (error) {
     if (currentUser !== user) return [];
+    if (requireFresh) throw error;
     console.warn('Unable to load chat logs from Supabase, using localStorage fallback.', error);
     return getStoredArray('evangelism_logs');
   }
@@ -1926,7 +1928,7 @@ const chatProgressPicker = document.getElementById('chat-progress-picker');
 const recentWitnessChatsDialog = document.getElementById('recent-witness-chats-dialog');
 const chatProgressSelect = document.getElementById('chat-progress');
 const chatProgressTrigger = document.getElementById('chat-progress-trigger');
-let chatProgressTarget = '';
+let chatProgressMode = 'new';
 const chatProgressOptions = Array.from(document.querySelectorAll('[data-chat-progress-choice]'));
 const chatDateTimePicker = document.getElementById('chat-date-time-picker');
 const chatDateTimeEditorForm = document.getElementById('chat-date-time-editor-form');
@@ -1969,8 +1971,8 @@ if (teamLogDisclosure && fullChatLogSlot) {
 updateChatProgressTrigger();
 renderChatDateTime();
 renderChatDuration();
-chatProgressTrigger.addEventListener('click', () => openChatProgressPicker());
-document.getElementById('edit-chat-progress-trigger').addEventListener('click', () => openChatProgressPicker('edit-'));
+chatProgressTrigger.addEventListener('click', () => openChatProgressPicker('draft'));
+document.getElementById('edit-chat-progress-trigger').addEventListener('click', () => openChatProgressPicker('edit'));
 document.getElementById('close-chat-progress-picker').addEventListener('click', () => chatProgressPicker.close());
 document.getElementById('close-recent-witness-chats').addEventListener('click', () => recentWitnessChatsDialog.close());
 document.querySelectorAll('dialog').forEach(dialog => {
@@ -2455,7 +2457,10 @@ fillChatFromTranscript.addEventListener('click', () => {
 document.getElementById('record-chat-audio').addEventListener('click', openVoiceMemo);
 document.getElementById('voice-from-progress').addEventListener('click', () => {
   chatProgressPicker.close();
-  if (!document.getElementById('tab-tracker').classList.contains('active')) switchTab('tab-tracker');
+  if (chatProgressMode === 'new') {
+    startNewChat();
+    switchTab('tab-tracker');
+  }
   void openVoiceMemo();
 });
 voiceMemoCountdown.addEventListener('click', () => startVoiceRecording(voiceSession));
@@ -2472,11 +2477,12 @@ document.addEventListener('visibilitychange', () => {
 
 chatProgressOptions.forEach(choice => {
   choice.addEventListener('click', () => {
-    const target = document.getElementById(chatProgressTarget + 'chat-progress');
+    if (chatProgressMode === 'new') startNewChat();
+    const target = chatProgressMode === 'edit' ? document.getElementById('edit-chat-progress') : chatProgressSelect;
     target.value = choice.dataset.chatProgressChoice;
     target.dispatchEvent(new Event('change', { bubbles: true }));
     chatProgressPicker.close();
-    if (chatProgressTarget) return;
+    if (chatProgressMode === 'edit') return;
     switchTab('tab-tracker');
     window.scrollTo({ top: 0, behavior: 'smooth' });
     document.getElementById('chat-entry-title').focus({ preventScroll: true });
@@ -2767,6 +2773,9 @@ function loadingLine(label) {
 }
 
 function prepareHome(user) {
+  homeRefreshNotice.hidden = true;
+  cancelHomePull();
+  showRefreshIndicator('');
   dashboardChatExtra = 0;
   dashboardChatSourceLogs = [];
   for (const id of ['dashboard-earlier-chat-list', 'recent-chat-totals', 'home-team-totals', 'chat-calendar-days']) {
@@ -2792,13 +2801,13 @@ function prepareHome(user) {
   document.getElementById('streak-loading').hidden = Boolean(homeStreakHistory);
 }
 
-async function loadHomeSections(user, teamRequest) {
+async function loadHomeSections(user, teamRequest, refreshing = false) {
   const request = ++homeStreakRequest;
   const active = () => currentUser === user && request === homeStreakRequest;
-  const logs = await loadChatLogsFromSupabase();
+  const logs = await loadChatLogsFromSupabase({ requireFresh: refreshing });
   if (!active()) return;
   updateHomeHistory(user, logs);
-  weeklyGoals.refreshLocal();
+  void weeklyGoals.refreshLocal();
   autofillChatLocation();
   if (document.getElementById('tab-account').classList.contains('active')) renderAccountTab();
   if (document.getElementById('tab-stats').classList.contains('active')) void renderTeamStats(logs);
@@ -2806,12 +2815,13 @@ async function loadHomeSections(user, teamRequest) {
   await dashboardIdle();
   if (!active()) return;
   renderDashboardTodaysChats(logs);
-  void renderTeamAchievements(logs, teamRequest);
+  const achievements = renderTeamAchievements(logs, teamRequest, refreshing);
   await dashboardIdle();
   if (!active()) return;
   renderChatCalendar(logs);
   await dashboardIdle();
   if (active()) renderDashboardRecentTotals(logs);
+  return achievements;
 }
 
 async function refreshHomeEvents(user, timezone) {
@@ -2998,6 +3008,10 @@ function switchTab(tabId) {
   if (tabId === 'tab-admin' && currentUser?.role !== 'super_admin') return;
   if (tabId !== 'tab-tracker' && document.getElementById('tab-tracker').classList.contains('active')) {
     resetNewChat();
+  }
+  if (tabId !== 'tab-home') {
+    cancelHomePull();
+    homeRefreshNotice.hidden = true;
   }
   tabBtns.forEach(b => b.classList.remove('active'));
   tabContents.forEach(c => c.classList.remove('active'));
@@ -3817,18 +3831,20 @@ window.addEventListener('pageshow', event => {
   }
 });
 
-function openChatProgressPicker(prefix = '') {
+// Commit to a fresh draft only after a choice, so dismissing Add a Chat is safe.
+function startNewChat() {
+  resetNewChat();
+  renderEvangelistCheckboxes();
+  void refreshChatDateDefault().then(autofillChatLocation);
+}
+
+function openChatProgressPicker(mode = 'new') {
   if (chatProgressPicker.open) return;
-  if (!prefix && !document.getElementById('tab-tracker').classList.contains('active')) {
-    resetNewChat();
-    renderEvangelistCheckboxes();
-    void refreshChatDateDefault().then(autofillChatLocation);
-  }
-  chatProgressTarget = prefix;
-  document.getElementById('voice-from-progress').hidden = Boolean(prefix);
-  const current = document.getElementById(prefix + 'chat-progress').value;
+  chatProgressMode = mode;
+  document.getElementById('voice-from-progress').hidden = mode === 'edit';
+  const current = mode === 'edit' ? document.getElementById('edit-chat-progress').value : chatProgressSelect.value;
   chatProgressOptions.forEach(choice => {
-    const selected = prefix && choice.dataset.chatProgressChoice === current;
+    const selected = mode !== 'new' && choice.dataset.chatProgressChoice === current;
     choice.setAttribute('aria-pressed', String(Boolean(selected)));
   });
   chatProgressPicker.showModal();
@@ -4119,9 +4135,45 @@ document.addEventListener('focusin', event => {
   showChatLocationSuggestions(input);
 });
 
+// Only the new-chat form uses Enter for navigation. Save stays explicit.
+const chatEntryFields = ['person-name', 'chat-location', 'chat-notes', 'chat-church']
+  .map(id => document.getElementById(id));
+chatEntryFields.forEach((field, index) => {
+  const next = chatEntryFields[index + 1];
+  field.enterKeyHint = next ? 'next' : 'done';
+  function advance(event) {
+    if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+    event.preventDefault();
+    if (event.repeat) return;
+    if (field === newChatLocationInput) {
+      const list = document.getElementById(field.dataset.suggestions);
+      const selected = list.querySelector('.location-suggestion.is-active');
+      if (!list.hidden && selected) {
+        chooseChatLocation(field, selected.textContent);
+        return;
+      }
+      closeChatLocationSuggestions(field);
+    }
+    if (!next) {
+      showChurchSuggestions(false);
+      field.blur();
+      return;
+    }
+    next.focus();
+    if (next.value) next.select();
+  }
+  field.addEventListener('keydown', event => {
+    if (event.key === 'Enter') advance(event);
+  });
+  // Some phone keyboards send an editing action without a physical key.
+  field.addEventListener('beforeinput', event => {
+    if (['insertLineBreak', 'insertParagraph'].includes(event.inputType)) advance(event);
+  });
+});
+
 document.addEventListener('keydown', event => {
   const input = event.target.closest('.chat-location-input');
-  if (!input) return;
+  if (!input || event.defaultPrevented || event.isComposing) return;
 
   const list = document.getElementById(input.dataset.suggestions);
   if (!list) return;
@@ -8518,6 +8570,7 @@ async function showRecentWitnessChats(person, startHours, endHours, period) {
 const witnessRenderVersions = new Map();
 
 async function renderWitnessesToday(period = 'today', { preserveActivity = false } = {}) {
+  const user = currentUser;
   const isToday = period === 'today';
   const startHours = isToday ? 0 : 24;
   const endHours = isToday ? 24 : 48;
@@ -8565,7 +8618,7 @@ async function renderWitnessesToday(period = 'today', { preserveActivity = false
       .sort((a, b) => b.chats - a.chats
         || a.participants[0].localeCompare(b.participants[0], undefined, { sensitivity: 'base' }));
     const peopleCount = witnessList.length;
-    if (witnessRenderVersions.get(period) !== renderVersion) return;
+    if (currentUser !== user || witnessRenderVersions.get(period) !== renderVersion) return;
 
     const allChatIds = [...new Set(witnessList.flatMap(witness => witness.chatIds))];
     let chatById = new Map();
@@ -8575,9 +8628,10 @@ async function renderWitnessesToday(period = 'today', { preserveActivity = false
         chatById = new Map(chats.map(chat => [String(chat.id), chat]));
       } catch (error) {
         console.warn('Unable to load witnessing durations:', error.message);
+        if (preserveActivity) return false;
       }
     }
-    if (witnessRenderVersions.get(period) !== renderVersion) return;
+    if (currentUser !== user || witnessRenderVersions.get(period) !== renderVersion) return;
     summaryCount.textContent = `(${peopleCount} ${peopleCount === 1 ? 'person' : 'people'})`;
     if (!witnessList.length) {
       list.innerHTML = `<li class="empty-state">${isToday ? 'No chats have been logged in the last 24 hours.' : 'No chats have been logged.'}</li>`;
@@ -8638,23 +8692,89 @@ async function renderWitnessesToday(period = 'today', { preserveActivity = false
 }
 
 const refreshActivityButton = document.getElementById('refresh-activity');
-const activityUpdated = document.getElementById('activity-updated');
-let activityRefreshTimeout;
-refreshActivityButton.addEventListener('click', async () => {
-  if (refreshActivityButton.getAttribute('aria-disabled') === 'true') return;
-  clearTimeout(activityRefreshTimeout);
+const homeRefreshNotice = document.getElementById('home-refresh-notice');
+const homeSpinner = document.getElementById('home-refresh-spinner');
+const homeTab = document.getElementById('tab-home');
+let refreshOwner = null;
+let pullStart = null;
+let popTimer;
+
+function homeVisible() {
+  return currentUser && dashboardScreen.classList.contains('active') && homeTab.classList.contains('active');
+}
+
+function showRefreshIndicator(state) {
+  clearTimeout(popTimer);
+  homeSpinner.dataset.state = state;
+  if (state === 'done') popTimer = setTimeout(() => showRefreshIndicator(''), 330);
+}
+
+async function refreshHome() {
+  if (!homeVisible() || refreshOwner === currentUser) return;
+  const user = currentUser;
+  refreshOwner = user;
+  pullStart = null;
+  homeRefreshNotice.hidden = true;
   refreshActivityButton.setAttribute('aria-disabled', 'true');
-  activityUpdated.textContent = 'Refreshing activity…';
-  const results = await Promise.all([
-    renderWitnessesToday('today', { preserveActivity: true }),
-    renderWitnessesToday('yesterday', { preserveActivity: true }),
-    renderLogs()
-  ]);
-  const time = new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-  activityUpdated.textContent = results.includes(false) ? 'Could not refresh activity.' : `Updated at ${time}`;
-  refreshActivityButton.removeAttribute('aria-disabled');
-  activityRefreshTimeout = setTimeout(() => { activityUpdated.textContent = ''; }, 5000);
+  homeTab.setAttribute('aria-busy', 'true');
+  showRefreshIndicator('busy');
+  let success = false;
+  try {
+    if (!navigator.onLine) return;
+    const results = await Promise.allSettled([
+      renderWitnessesToday('today', { preserveActivity: true }),
+      renderWitnessesToday('yesterday', { preserveActivity: true }),
+      loadHomeSections(user, loadTeamDataFromSupabase(), true),
+      weeklyGoals.refresh(),
+      refreshHomeEvents(user, getEffectiveGroupTimezone())
+    ]);
+    success = results.every(result => result.status === 'fulfilled' && result.value !== false);
+  } finally {
+    if (refreshOwner === user) {
+      refreshOwner = null;
+      refreshActivityButton.removeAttribute('aria-disabled');
+      homeTab.removeAttribute('aria-busy');
+      const visible = currentUser === user && homeVisible();
+      homeRefreshNotice.hidden = !visible || success;
+      showRefreshIndicator(visible && success ? 'done' : '');
+    }
+  }
+}
+
+refreshActivityButton.addEventListener('click', refreshHome);
+homeRefreshNotice.querySelector('button').addEventListener('click', refreshHome);
+
+function cancelHomePull() {
+  if (pullStart) showRefreshIndicator('');
+  pullStart = null;
+}
+
+// Claim only a single downward swipe starting at the top of Home.
+dashboardScreen.addEventListener('touchstart', event => {
+  cancelHomePull();
+  if (!homeVisible() || refreshOwner || window.scrollY > 0 || event.touches.length !== 1
+      || window.visualViewport?.scale > 1 || document.querySelector('dialog[open], .modal.active')
+      || event.target.closest('input, textarea, select, [contenteditable], .tab-bar')) return;
+  const touch = event.touches[0];
+  pullStart = { x: touch.clientX, y: touch.clientY, ready: false };
+}, { passive: true });
+
+dashboardScreen.addEventListener('touchmove', event => {
+  if (!pullStart) return;
+  if (!homeVisible() || event.touches.length !== 1 || window.scrollY > 0) return cancelHomePull();
+  const touch = event.touches[0];
+  const distance = touch.clientY - pullStart.y;
+  if (distance <= 0 || Math.abs(touch.clientX - pullStart.x) > distance) return cancelHomePull();
+  if (event.cancelable) event.preventDefault();
+  pullStart.ready = distance >= 65;
+  showRefreshIndicator(pullStart.ready ? 'ready' : distance >= 10 ? 'pull' : '');
+}, { passive: false });
+
+dashboardScreen.addEventListener('touchend', () => {
+  if (pullStart?.ready && homeVisible()) void refreshHome();
+  else cancelHomePull();
 });
+dashboardScreen.addEventListener('touchcancel', cancelHomePull);
 
 const calendarDayPicker = document.getElementById('calendar-day-picker');
 let calendarDayRequest = 0;
@@ -9195,7 +9315,7 @@ function renderAchievementCard(achievement, members, reactionViews) {
   return card;
 }
 
-async function renderTeamAchievements(cachedLogs, cachedMembers) {
+async function renderTeamAchievements(cachedLogs, cachedMembers, preserve = false) {
   const list = document.getElementById('team-achievements-list');
   if (!list) return;
   const renderVersion = ++achievementRenderVersion;
@@ -9223,6 +9343,7 @@ async function renderTeamAchievements(cachedLogs, cachedMembers) {
   } catch (error) {
     if (renderVersion !== achievementRenderVersion || currentUser !== user) return;
     console.warn('Unable to load team achievements:', error);
+    if (preserve) return false;
     achievementReactionViews.clear();
     list.innerHTML = '<p class="empty-state">Team achievements are unavailable right now.</p>';
   }

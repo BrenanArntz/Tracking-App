@@ -4705,8 +4705,6 @@ select option { background: var(--bg-elevated); color: var(--text-primary); }
 .witnesses-today-heading { display: grid; grid-template-columns: minmax(0, max-content) 44px minmax(0, 1fr); align-items: center; column-gap: .15rem; }
 #refresh-activity { width: 44px; min-height: 44px; }
 #refresh-activity svg { width: 18px; height: 18px; }
-#activity-updated { color: var(--muted); font-size: .8rem; }
-#activity-updated:empty { display: none; }
 :root[data-theme] #home-dashboard-content .witnesses-today-filters {
   gap: .15rem;
   padding: .12rem;
@@ -4976,7 +4974,7 @@ select option { background: var(--bg-elevated); color: var(--text-primary); }
 :root[data-theme] .full-chat-log-link:hover { background: var(--paper); }
 .recent-chat-totals { display: grid; gap: .45rem; list-style: none; margin: .9rem 0 0; padding: 0; color: var(--muted); }
 .recent-chat-totals strong { color: var(--ink); }
-.last-update-note { margin: .75rem 0 1rem; color: var(--muted); font-size: .85rem; }
+.last-update-note { margin: .75rem 0 1rem; padding-inline-end: 52px; color: var(--muted); font-size: .85rem; }
 :root[data-theme] #home-dashboard-content .chat-calendar-card .calendar-controls #chat-calendar-month:hover,
 :root[data-theme] #home-dashboard-content .chat-calendar-card .calendar-controls #chat-calendar-month:focus-visible {
   background: transparent;
@@ -4999,7 +4997,6 @@ select option { background: var(--bg-elevated); color: var(--text-primary); }
 .event-navigation-link svg { flex: 0 0 auto; }
 @media (max-width: 520px) {
   .witnesses-today-heading { grid-template-columns: minmax(0, max-content) 44px; }
-  #activity-updated { grid-column: 1 / -1; }
   :root[data-theme] #home-dashboard-content .witnesses-today-filters {
     width: 100%;
     padding-inline-start: .55rem;
@@ -5809,7 +5806,7 @@ select option { background: var(--bg-elevated); color: var(--text-primary); }
 
 /* Home Screen installation */
 #home-install {
-  margin: 18px 0 52px;
+  margin: 18px 0 0;
   scroll-margin-bottom: calc(var(--navigation-clearance) + 52px);
   padding: 16px;
   border: 1px solid var(--line);
@@ -5883,3 +5880,76 @@ select option { background: var(--bg-elevated); color: var(--text-primary); }
 }
 #streak-loading:not([hidden]), #weekly-goal > .home-loading-line { min-height: 8rem; }
 #chat-calendar-days:empty { min-height: 14rem; }
+
+/* Home owns the pull gesture so a refresh can keep the current dashboard. */
+html:has(#dashboard-screen.active #tab-home.active) {
+  overscroll-behavior-y: none;
+  /* The browser must not compensate for each frame of the expanding header. */
+  overflow-anchor: none;
+}
+:root[data-theme] #dashboard-screen:has(#tab-home.active) .app-header {
+  position: sticky;
+  top: 0;
+  left: auto;
+  transform: none;
+  margin-inline: calc(50% - 50vw);
+  z-index: 20;
+  padding-top: calc(8px + env(safe-area-inset-top, 0px) + var(--refresh-space, 0px));
+  transition: padding-top .23s ease;
+}
+.app-header:has(#home-refresh-spinner[data-state]:not([data-state=""])) { --refresh-space: 40px; }
+#home-refresh-spinner {
+  position: absolute;
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  width: 21px;
+  height: 21px;
+  margin-left: -10px;
+  opacity: 0;
+  transform: scale(.1);
+  transition: opacity .15s, transform .2s;
+  pointer-events: none;
+}
+#dashboard-screen:not(:has(#tab-home.active)) #home-refresh-spinner { display: none; }
+#home-refresh-spinner::before {
+  content: "";
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 2.5px solid var(--line);
+  border-top-color: var(--green);
+  border-right-color: var(--green);
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+#home-refresh-spinner[data-state="pull"] { opacity: .5; transform: scale(.72); }
+#home-refresh-spinner:is([data-state="ready"], [data-state="busy"]) { opacity: 1; transform: scale(1); }
+#home-refresh-spinner[data-state="busy"]::before { animation: home-spin .72s linear infinite; }
+#home-refresh-spinner[data-state="done"] { animation: home-pop .32s ease-in forwards; }
+@keyframes home-spin { to { transform: rotate(360deg); } }
+@keyframes home-pop {
+  0% { opacity: 1; transform: scale(1); }
+  40% { opacity: 1; transform: scale(1.28); }
+  100% { opacity: 0; transform: scale(.15); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #home-refresh-spinner, #home-refresh-spinner::before { animation: none !important; }
+}
+#home-refresh-notice {
+  position: fixed;
+  z-index: 30;
+  bottom: var(--navigation-clearance);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(390px, calc(100% - 28px));
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 14px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 4px 20px #132a2125;
+  font-size: .875rem;
+}

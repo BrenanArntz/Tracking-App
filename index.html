@@ -17,7 +17,7 @@
   <meta name="apple-mobile-web-app-title" content="GoWitness">
   <link rel="apple-touch-icon" href="icons/gowitness-x02-180.png" sizes="180x180">
   
-  <link rel="stylesheet" href="style.css?v=102">
+  <link rel="stylesheet" href="style.css?v=103">
 </head>
 <body>
   <svg hidden aria-hidden="true">
@@ -168,6 +168,7 @@
     <!-- MAIN APP DASHBOARD -->
     <section id="dashboard-screen" class="screen">
       <header class="app-header">
+        <span id="home-refresh-spinner" aria-hidden="true"></span>
         <div class="app-brand">
           <h1 aria-label="GoWitness">
             <img class="app-wordmark" src="icons/gowitness-wordmark.png" width="1472" height="492" alt="">
@@ -217,6 +218,10 @@
 
         <!-- HOME TAB -->
         <div id="tab-home" class="tab-content active">
+          <div id="home-refresh-notice" role="status" hidden>
+            <span>Some updates couldn’t load. Showing the latest available data.</span>
+            <button type="button" class="btn outline">Retry</button>
+          </div>
           <section class="home-welcome" aria-labelledby="home-welcome-title">
             <div class="home-welcome-heading">
               <h1 id="home-welcome-title">Go serve your king!</h1>
@@ -247,7 +252,6 @@
           <div id="home-dashboard-content"></div>
           <ul class="recent-chat-totals" id="recent-chat-totals" aria-label="Recent witnessing totals"></ul>
           <ul class="recent-chat-totals" id="home-team-totals" aria-label="Recent team chats"></ul>
-          <p class="last-update-note">Last update <time id="home-release-time" datetime="2026-12-15T06:07:26.246Z">12/15/26, 1:07 a.m.</time></p>
           <section id="home-install" aria-labelledby="home-install-title">
             <div class="install-heading">
               <svg viewBox="0 0 28 28" aria-hidden="true">
@@ -301,6 +305,7 @@
               <div class="full-log-link"><button type="button" class="btn outline full-chat-log-link" data-tab="tab-chat-log" data-log-entry="home">View full log of chats</button></div>
             </div>
           </section>
+          <p class="last-update-note">Last update <time id="home-release-time" datetime="2026-12-15T17:34:44.315Z">12/15/26, 12:34 p.m.</time></p>
         </div>
 
         <!-- TAB 1: CHAT LOG -->
@@ -503,10 +508,9 @@
                     <span>Who witnessed today <span id="witnesses-today-count" class="witnesses-summary-count">(0)</span></span>
                     <span class="witnesses-today-chevron" aria-hidden="true"></span>
                   </button>
-                  <button type="button" class="icon-button action-icon" id="refresh-activity" aria-label="Refresh witnessing activity" title="Refresh witnessing activity">
+                  <button type="button" class="icon-button action-icon" id="refresh-activity" aria-label="Refresh Home" title="Refresh Home">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 15.74-6.26L21 8m0-5v5h-5m5 4a9 9 0 0 1-15.74 6.26L3 16m0 5v-5h5"/></svg>
                   </button>
-                  <span id="activity-updated" role="status"></span>
                 </div>
                 <p class="witnesses-today-explanation">People who have had a chat in the last 24 hours</p>
               </div>
@@ -1594,8 +1598,8 @@
   <script src="supabase.js"></script>
   <script src="release-history.js"></script>
   <script src="release-notes.js"></script>
-  <script src="weekly-goals.js?v=2"></script>
-  <script src="app.js?v=98"></script>
+  <script src="weekly-goals.js?v=3"></script>
+  <script src="app.js?v=100"></script>
   <script src="form-fields.js?v=2"></script>
   <script>
     if ('serviceWorker' in navigator) {
