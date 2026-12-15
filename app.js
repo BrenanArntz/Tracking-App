@@ -456,17 +456,16 @@ function updateHomeTeamFilterLabel() {
   const label = document.getElementById('home-team-filter-label');
   if (!label) return;
   const selected = getDashboardTeamSelection();
-  label.textContent = !selected.length || selected.length === dashboardAvailableTeams.length ? 'All teams'
+  label.textContent = !selected.length ? 'All teams'
     : selected.length === 1 ? '1 team' : `${selected.length} teams`;
 }
 
 function initializeDashboardTeamFilter() {
+  const primaryTeam = currentUser?.primaryTeamName || currentUser?.groupName;
   const available = loadLocalGroupsFromStorage()
-    .map(group => group.name)
-    .filter(name => name && name !== 'System')
+    .map(group => group.name);
+  dashboardAvailableTeams = [...new Set([...available, primaryTeam].filter(name => name && name !== 'System'))]
     .sort((first, second) => first.localeCompare(second));
-  dashboardAvailableTeams = [...new Set(available)];
-  const primaryTeam = currentUser?.primaryTeamName || getEffectiveGroupName();
   dashboardPinnedTeamName = dashboardAvailableTeams.includes(primaryTeam) ? primaryTeam : null;
 
   let savedSelection = null;
@@ -474,17 +473,16 @@ function initializeDashboardTeamFilter() {
     const saved = localStorage.getItem(homeTeamFilterStorageKey());
     if (saved !== null) {
       const parsed = JSON.parse(saved);
-      if (Array.isArray(parsed)) savedSelection = parsed.filter(name => dashboardAvailableTeams.includes(name));
+      if (Array.isArray(parsed)) {
+        const availableSelection = [...new Set(parsed.filter(name => dashboardAvailableTeams.includes(name)))];
+        if (parsed.length === 0 || availableSelection.length) savedSelection = availableSelection;
+      }
     }
   } catch {
     savedSelection = null;
   }
 
-  if (savedSelection !== null) {
-    dashboardSelectedTeams = savedSelection;
-  } else {
-    dashboardSelectedTeams = [];
-  }
+  dashboardSelectedTeams = savedSelection ?? (dashboardPinnedTeamName ? [dashboardPinnedTeamName] : []);
   updateHomeTeamFilterLabel();
 }
 
@@ -1127,40 +1125,6 @@ async function syncPendingEventRsvps() {
 
 window.addEventListener('online', () => void syncPendingEventRsvps());
 window.setInterval(() => void syncPendingEventRsvps(), 30000);
-
-async function loadResourcesFromSupabase() {
-  const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
-  if (!supabase) return getStoredArray('evangelism_resources');
-
-  try {
-    const groupId = await getEffectiveGroupIdAsync();
-    const { data, error } = await supabase
-      .from('resources')
-      .select('*, groups!group_id(name)')
-      .eq('group_id', groupId);
-
-    if (error || !data) {
-      console.warn('Supabase resources query failed:', error ? error.message : 'No data returned.');
-      return getStoredArray('evangelism_resources');
-    }
-
-    const mapped = data.map(resource => ({
-      id: resource.id,
-      groupName: resource.groups && resource.groups.name ? resource.groups.name : getEffectiveGroupName(),
-      title: resource.title,
-      url: resource.url,
-      desc: resource.description || '',
-      isDefault: resource.is_default === true,
-      defaultKey: resource.default_key || ''
-    }));
-
-    localStorage.setItem('evangelism_resources', JSON.stringify(mapped));
-    return mapped;
-  } catch (error) {
-    console.warn('Unable to load resources from Supabase, using localStorage fallback.', error);
-    return getStoredArray('evangelism_resources');
-  }
-}
 
 function slugifyGroupName(value) {
   if (!value) return 'group';
@@ -1977,7 +1941,23 @@ const chatDateTimePicker = document.getElementById('chat-date-time-picker');
 const chatDateTimeEditorForm = document.getElementById('chat-date-time-editor-form');
 const chatDurationSelect = document.getElementById('chat-duration');
 
-// Keep dashboard summaries on Home, the personal goal on Account, and the full log on its own tab.
+// Home Screen installation guides share one expansion slot.
+const installCard = document.getElementById('home-install');
+const deviceButtons = installCard.querySelectorAll('button[aria-controls]');
+if (navigator.standalone) installCard.hidden = true;
+for (const button of deviceButtons) {
+  button.addEventListener('click', () => {
+    const opening = button.getAttribute('aria-expanded') !== 'true';
+    for (const device of deviceButtons) {
+      const expanded = opening && button === device;
+      device.setAttribute('aria-expanded', String(expanded));
+      document.getElementById(device.getAttribute('aria-controls')).hidden = !expanded;
+    }
+    if (opening) installCard.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+// Keep dashboard summaries on Home, weekly goals on Home, and the full log on its own tab.
 const homeDashboardContent = document.getElementById('home-dashboard-content');
 ['witnesses-today-disclosure', 'witnesses-yesterday-disclosure',
   'team-achievements-card'].forEach(id => {
@@ -2013,9 +1993,9 @@ document.querySelectorAll('dialog').forEach(dialog => {
 
 const voiceMemo = document.getElementById('voice-memo');
 const voiceMemoStatus = document.getElementById('voice-memo-status');
+const voiceMemoParseMode = document.getElementById('voice-memo-parse-mode');
 const voiceMemoClock = document.getElementById('voice-memo-clock');
 const voiceMemoCountdown = document.getElementById('voice-memo-countdown');
-const voiceMemoFields = document.getElementById('voice-memo-fields');
 const voiceMemoDictation = document.getElementById('voice-memo-dictation');
 const voiceMemoTranscript = document.getElementById('voice-memo-transcript');
 const fillChatFromTranscript = document.getElementById('fill-chat-from-transcript');
@@ -2036,9 +2016,9 @@ function showVoiceMemoState(title, message = '', action = 'Cancel') {
   document.getElementById('voice-memo-title').textContent = title;
   voiceMemoStatus.textContent = message;
   cancelVoiceMemo.textContent = action;
+  voiceMemoParseMode.disabled = voiceSession?.phase === 'processing';
   voiceMemoClock.hidden = true;
   voiceMemoCountdown.hidden = true;
-  voiceMemoFields.hidden = true;
   voiceMemoDictation.hidden = true;
   useKeyboardDictation.hidden = true;
   finishVoiceMemo.hidden = true;
@@ -2064,6 +2044,11 @@ function voiceSessionActive(session) {
   return Boolean(session && voiceSession === session && voiceMemo.open);
 }
 
+function setVoiceMemoParseMode(session, mode) {
+  session.parseMode = mode;
+  voiceMemoParseMode.querySelector(`input[value="${mode}"]`).checked = true;
+}
+
 function failVoiceMemo(session, title = 'Voice transcription failed', message = '') {
   if (!voiceSessionActive(session)) return;
   releaseVoiceSession(session);
@@ -2077,8 +2062,7 @@ function showKeyboardDictation(session, focusTranscript = false) {
   if (!voiceSessionActive(session)) return;
   releaseVoiceSession(session);
   session.phase = 'dictation';
-  showVoiceMemoState('Voice memo', 'Tap the box and use your keyboard mic.');
-  voiceMemoFields.hidden = false;
+  showVoiceMemoState('Dictate your chat details', 'Tap the box and use your keyboard mic.');
   voiceMemoDictation.hidden = false;
   voiceMemoTranscript.value = '';
   fillChatFromTranscript.disabled = true;
@@ -2188,9 +2172,9 @@ async function completeVoiceTranscript(session, text) {
     const time = `${hour}:${String(Math.floor(Number(minute) / 15) * 15).padStart(2, '0')}`;
     const timestamp = `${year}-${month}-${day}T${time}`;
     const referenceLocal = `${year}-${month}-${day}T${hour}:${minute}`;
-    const fields = await requestVoiceMemoFields(session, text, referenceLocal);
+    const fields = session.parseMode === 'better' ? await requestVoiceMemoFields(session, text, referenceLocal) : null;
     if (!voiceSessionActive(session)) return;
-    const parsed = normalizeGeminiVoiceMemo(fields, chatLengthOptions);
+    const parsed = normalizeGeminiVoiceMemo(fields, chatLengthOptions, text);
     const result = hasVoiceMemoDetails(parsed) ? parsed : extractVoiceMemo(text, timestamp, chatLengthOptions, new Date(referenceLocal));
     if (!hasVoiceMemoDetails(result)) {
       failVoiceMemo(session, 'Voice transcription failed', 'Speech was recognized, but it did not match a chat detail. Try “I spoke with Dave for thirty minutes.”');
@@ -2233,8 +2217,7 @@ function finishVoiceRecording(session) {
 function prepareVoiceRecording(session) {
   if (!voiceSessionActive(session)) return;
   session.phase = 'countdown';
-  showVoiceMemoState('Voice memo');
-  voiceMemoFields.hidden = false;
+  showVoiceMemoState('Record your chat details');
   voiceMemoCountdown.hidden = false;
   const secondsLabel = document.getElementById('voice-memo-countdown-seconds');
   let seconds = 3;
@@ -2249,10 +2232,9 @@ function prepareVoiceRecording(session) {
 function showVoiceRecording(session) {
   if (!voiceSessionActive(session)) return;
   session.phase = 'recording';
-  showVoiceMemoState('Recording voice memo');
+  showVoiceMemoState('Recording your chat details');
   document.getElementById('voice-memo-elapsed').textContent = '0:00';
   voiceMemoClock.hidden = false;
-  voiceMemoFields.hidden = false;
   finishVoiceMemo.hidden = false;
   const startedAt = performance.now();
   session.clock = setInterval(() => {
@@ -2284,8 +2266,8 @@ function startVoiceRecording(session) {
   if (!voiceSessionActive(session) || session.phase !== 'countdown') return;
   clearInterval(session.clock);
   session.phase = 'starting';
-  showVoiceMemoState('Voice memo', 'Waiting for microphone access…');
-  cancelVoiceMemo.focus();
+  showVoiceMemoState('Record your chat details', 'Waiting for microphone access…');
+  if (!voiceMemoParseMode.contains(document.activeElement)) cancelVoiceMemo.focus();
   if (session.useLocalRecorder) {
     startLocalVoiceRecording(session);
     return;
@@ -2347,9 +2329,11 @@ async function openVoiceMemo() {
   const engine = window.SpeechRecognition ?? window.webkitSpeechRecognition;
   const lang = 'en-US';
   if (voiceSession) releaseVoiceSession(voiceSession);
-  const session = { engine, lang, parts: new Map() };
+  const parseModeKey = `gowitness-voice-parse-mode:${currentUser?.authUserId || 'local'}`;
+  const session = { engine, lang, parseModeKey, parts: new Map() };
   voiceSession = session;
-  showVoiceMemoState('Voice memo', 'Checking on-device speech recognition…');
+  setVoiceMemoParseMode(session, localStorage.getItem(parseModeKey) === 'faster' ? 'faster' : 'better');
+  showVoiceMemoState('Record your chat details', 'Checking on-device speech recognition…');
   voiceMemo.showModal();
   try {
     if (!engine?.available || !('processLocally' in engine.prototype)) {
@@ -2396,6 +2380,13 @@ installVoiceMemo.addEventListener('click', async () => {
       showKeyboardDictation(session, true);
     }
   }
+});
+voiceMemoParseMode.addEventListener('change', event => {
+  const session = voiceSession;
+  const mode = event.target.value;
+  if (!voiceSessionActive(session) || voiceMemoParseMode.disabled || !['faster', 'better'].includes(mode)) return;
+  setVoiceMemoParseMode(session, mode);
+  localStorage.setItem(session.parseModeKey, mode);
 });
 useKeyboardDictation.addEventListener('click', () => {
   showKeyboardDictation(voiceSession, true);
@@ -2624,6 +2615,7 @@ logoutBtn.addEventListener('click', async () => {
   }
   localStorage.removeItem(STAY_SIGNED_IN_KEY);
   currentUser = null;
+  weeklyGoals.clear();
   homeStreakHistory = null;
   renderHomeStreak();
   clearTimeout(chatLocationExpiration);
@@ -2751,9 +2743,6 @@ async function showDashboard() {
 
   // Form Visibilities
   refreshEventCreateButton();
-  document.getElementById('add-resource-card').style.display = isLeader ? 'block' : 'none';
-  document.getElementById('resource-default-row').style.display = isSuper ? 'inline-flex' : 'none';
-  document.getElementById('edit-resource-default-row').style.display = isSuper ? 'inline-flex' : 'none';
   document.getElementById('add-member-card').style.display = isLeader ? 'block' : 'none';
   document.getElementById('rename-team-card').style.display = canRenameTeam ? 'block' : 'none';
   if (canRenameTeam) {
@@ -2803,6 +2792,7 @@ tabBtns.forEach(btn => {
     }
     switchTab(tabId);
     if (tabId === 'tab-whats-new') renderChangeLog();
+    if (tabId === 'tab-resources') void renderResources();
     if (moreMenu?.open) moreMenu.close();
     if (tabId === 'tab-team' && currentUser) {
       renderTeam();
@@ -2891,6 +2881,7 @@ function switchTab(tabId) {
   if (tabId === 'tab-tracker') autofillChatLocation();
   else showChurchSuggestions(false);
   if (tabId === 'tab-home') renderHomeStreak();
+  if (tabId === 'tab-home') void weeklyGoals.refresh();
   if (tabId === 'tab-account') renderAccountTab();
   if (tabId === 'tab-admin') renderOwnerOperations();
   if (tabId === 'tab-calendar' && currentUser) void renderCalendar();
@@ -3212,6 +3203,14 @@ function renderAccountTab() {
     nameWrap.className = 'account-team-name';
     const heading = document.createElement('h3');
     heading.textContent = groupName;
+    const primary = currentUser.primaryTeamName || currentUser.groupName;
+    if (primary && primary !== 'System' && groupName === primary) {
+      card.setAttribute('aria-label', `Open My Team: ${groupName}, primary team`);
+      nameWrap.innerHTML = `<svg class="primary-team-star" viewBox="0 0 24 24" aria-hidden="true">
+        <title>Primary team</title>
+        <path d="M12 2 15 8.6 22.2 9.4 17 14.4 18.4 21.6 12 18 5.6 21.6 7 14.4 1.8 9.4 9 8.6Z"/>
+      </svg>`;
+    }
     nameWrap.append(heading);
     const controls = document.createElement('div');
     controls.className = 'account-team-controls';
@@ -3993,6 +3992,7 @@ document.getElementById('edit-show-additional-evangelists').addEventListener('cl
 document.addEventListener('visibilitychange', () => {
   if (document.hidden || !currentUser) return;
   renderHomeStreak();
+  void weeklyGoals.refresh();
   void refreshChatDateDefault().then(autofillChatLocation);
   if (document.getElementById('tab-calendar').classList.contains('active')) {
     void syncPendingEventRsvps().then(renderCalendar);
@@ -4386,6 +4386,8 @@ function renderDashboardRecentTotals(logs) {
     line(teamName, selectedLogs(firstDay, log => log.groupName === teamName), days))));
 }
 
+const skipDayCreditIntervals = [7, 14, 30];
+
 // Work with calendar-date keys. UTC day numbers keep DST out of the gaps.
 function witnessingStreak(creditedDates, today, onCredit) {
   const dates = [...new Set(creditedDates)].filter(date => date && date <= today).sort();
@@ -4412,7 +4414,7 @@ function witnessingStreak(creditedDates, today, onCredit) {
     streak += 1;
     if (skipDays < 10) {
       daysTowardSkip += 1;
-      if (daysTowardSkip === 7 * Math.min(skipsEarned + 1, 3)) {
+      if (daysTowardSkip === skipDayCreditIntervals[Math.min(skipsEarned, skipDayCreditIntervals.length - 1)]) {
         skipDays += 1;
         skipsEarned += 1;
         daysTowardSkip = 0;
@@ -4471,6 +4473,7 @@ async function renderLogs(useCachedLogs = false) {
     : await loadChatLogsFromSupabase();
   if (currentUser !== user) return;
   if (streakRequest === homeStreakRequest) {
+    void weeklyGoals.refresh();
     homeStreakHistory = { user, dates: witnessingDatesFor(logs, user) };
     renderHomeStreak();
   }
@@ -5413,11 +5416,6 @@ function formatEventRange(start, end) {
     .formatRange(new Date(start + 'T12:00'), new Date(end + 'T12:00'));
 }
 
-function resizeEventTextArea(field) {
-  field.style.height = 'auto';
-  field.style.height = field.scrollHeight + 2 * field.clientTop + 'px';
-}
-
 function getEventAudienceCatalog() {
   return eventAudienceCatalog && eventAudienceCatalog.userId === currentUser?.authUserId
     && eventAudienceCatalog.groupName === getEffectiveGroupName()
@@ -5491,7 +5489,6 @@ function openEventEditor(event = null, fieldName = 'title') {
   clearEventFormErrors();
   renderEventDraftSchedule();
   eventEditor.showModal();
-  eventForm.querySelectorAll('textarea').forEach(resizeEventTextArea);
   eventForm.elements[fieldName]?.focus();
 }
 
@@ -5626,7 +5623,6 @@ document.getElementById('event-audience-form').addEventListener('submit', e => {
   eventAudienceDialog.close();
 });
 eventForm.addEventListener('input', ({ target }) => {
-  if (target.matches('textarea')) resizeEventTextArea(target);
   const error = target.getAttribute('aria-describedby');
   if (target.getAttribute('aria-invalid') !== 'true' || !error) return;
   document.getElementById(error)?.remove();
@@ -6417,305 +6413,476 @@ document.addEventListener('keydown', event => {
 });
 
 // --- RESOURCES MANAGEMENT ---
-async function seedDefaultResourcesForGroup(groupName, groupId, supabase) {
-  const localResources = getStoredArray('evangelism_resources');
-  const defaultResources = localResources.filter(resource => resource.isDefault === true && resource.defaultKey);
+function localResourceAccess(viewer) {
+  const globalManager = ['super_admin', 'super_owner'].includes(viewer.role);
+  const primaryId = viewer.groupId || loadLocalGroupsFromStorage().find(team => team.name === viewer.groupName)?.id;
+  return {
+    globalManager,
+    teams: primaryId ? [{
+      id: primaryId,
+      name: viewer.groupName,
+      is_primary: true,
+      is_member: true,
+      can_manage: globalManager || ['owner', 'director', 'admin'].includes(viewer.role)
+    }] : []
+  };
+}
 
-  defaultResources.forEach(resource => {
-    const alreadyExists = localResources.some(existing => (
-      existing.groupName === groupName && existing.defaultKey === resource.defaultKey
-    ));
-    if (!alreadyExists) {
-      localResources.push({
-        ...resource,
-        id: `${resource.defaultKey}_${groupId}`,
-        groupName
+function legacyResourceCatalog(viewer, records, mode) {
+  const access = localResourceAccess(viewer);
+  const groupsByName = new Map(loadLocalGroupsFromStorage().map(team => [team.name, team.id]));
+  for (const team of access.teams) groupsByName.set(team.name, team.id);
+  const joinedIds = new Set(access.teams.map(team => team.id));
+  const data = new Map();
+  records.forEach(record => {
+    const teamId = record.group_id || groupsByName.get(record.groupName);
+    const everyone = record.is_default || record.isDefault || record.audience_mode === 'everyone';
+    const audience = record.audience_mode || (everyone ? 'everyone' : 'selected');
+    const id = everyone ? record.default_key || record.defaultKey || record.id : record.id;
+    const team = access.teams.find(team => team.id === teamId);
+    const canEdit = access.globalManager || (!everyone && Boolean(team?.can_manage));
+    const teamIds = record.team_ids || (everyone || !teamId ? [] : [teamId]);
+    if (!everyone && !canEdit && !teamIds.some(id => joinedIds.has(id))) return;
+    if (!data.has(id) || record.id === id) {
+      data.set(id, {
+        id: record.id, group_id: teamId, title: record.title, url: record.url,
+        description: record.description || record.desc || '',
+        audience_mode: audience,
+        team_ids: teamIds,
+        has_other_selected_teams: canEdit && audience === 'selected' && teamIds.some(id => !joinedIds.has(id)),
+        defaultKey: record.default_key || record.defaultKey, can_edit: canEdit
       });
     }
   });
-  localStorage.setItem('evangelism_resources', JSON.stringify(localResources));
-
-  if (!supabase || !groupId) return;
-
-  const { data: existingDefaults, error: defaultsError } = await supabase
-    .from('resources')
-    .select('title, url, description, is_default, default_key')
-    .eq('is_default', true)
-    .not('default_key', 'is', null);
-  if (defaultsError) throw new Error(defaultsError.message);
-
-  const uniqueDefaults = new Map();
-  (existingDefaults || []).forEach(resource => {
-    if (!uniqueDefaults.has(resource.default_key)) uniqueDefaults.set(resource.default_key, resource);
-  });
-
-  const rows = Array.from(uniqueDefaults.values()).map(resource => ({
-    id: `${resource.default_key}_${groupId}`,
-    group_id: groupId,
-    title: resource.title,
-    url: resource.url,
-    description: resource.description || '',
-    is_default: true,
-    default_key: resource.default_key
-  }));
-  if (!rows.length) return;
-
-  const { error: upsertError } = await supabase
-    .from('resources')
-    .upsert(rows, { onConflict: 'id', ignoreDuplicates: true });
-  if (upsertError) throw new Error(upsertError.message);
+  return { ...access, mode, resources: [...data.values()] };
 }
 
-document.getElementById('resource-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-
-  const targetGroup = getEffectiveGroupName();
-  const resourceId = 'res_' + Date.now();
-
-  const newResource = {
-    id: resourceId,
-    groupName: targetGroup,
-    title: document.getElementById('resource-title').value,
-    url: document.getElementById('resource-url').value,
-    desc: document.getElementById('resource-desc').value,
-    isDefault: currentUser.role === 'super_admin' && document.getElementById('resource-is-default').checked,
-    defaultKey: resourceId
-  };
-
-  const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
-  if (supabase) {
-    try {
-      const groupId = await getEffectiveGroupIdAsync();
-      const resourceRows = [{
-        id: resourceId,
-        group_id: groupId,
-        title: newResource.title,
-        url: newResource.url,
-        description: newResource.desc,
-        is_default: newResource.isDefault,
-        default_key: newResource.isDefault ? newResource.defaultKey : null
-      }];
-
-      if (newResource.isDefault) {
-        const { data: groups, error: groupsError } = await supabase
-          .from('groups')
-          .select('id');
-        if (groupsError) throw new Error(groupsError.message);
-        groups.forEach(group => {
-          if (String(group.id) !== String(groupId)) {
-            resourceRows.push({
-              ...resourceRows[0],
-              id: `${resourceId}_${group.id}`,
-              group_id: group.id
-            });
-          }
-        });
-      }
-
-      const insertErrors = [];
-      for (const resourceRow of resourceRows) {
-        const { error: insertError } = await supabase
-          .from('resources')
-          .insert([resourceRow]);
-        if (insertError) {
-          insertErrors.push(`${resourceRow.group_id}: ${insertError.message}`);
-        }
-      }
-
-      if (insertErrors.length) {
-        console.warn('Some Supabase resource inserts failed:', insertErrors);
-        alert(`The resource could not be added to every group. Run the resource ALTER TABLE statements in supabase-schema.sql and check Supabase row-level security policies. Details: ${insertErrors[0]}`);
-        return;
-      } else {
-        console.log('Resource saved to Supabase:', resourceId);
-      }
-    } catch (err) {
-      alert(`Unable to add the resource: ${err.message}`);
-      return;
-    }
+async function loadResourceCatalog(viewer) {
+  const supabase = window.getSupabaseClient?.();
+  if (!supabase) {
+    return legacyResourceCatalog(viewer, getStoredArray('evangelism_resources'), 'local');
   }
 
-  const resources = JSON.parse(localStorage.getItem('evangelism_resources') || '[]');
-  resources.push(newResource);
-  localStorage.setItem('evangelism_resources', JSON.stringify(resources));
+  const { data, error } = await supabase.rpc('gowitness_resource_catalog');
+  if (!error && Array.isArray(data?.resources) && Array.isArray(data.teams)) {
+    const teams = data.teams.filter(team => team.is_member);
+    return { globalManager: data.global_manager, teams, resources: data.resources, mode: 'hosted' };
+  }
+  if (error?.code === 'PGRST202') {
+    // A preview can open existing links while the hosted schema is awaiting its migration.
+    const { data: rows, error: readError } = await supabase.from('resources').select('*');
+    if (readError && readError.code !== '42501') throw readError;
+    return { ...legacyResourceCatalog(viewer, rows || [], 'legacy'), unavailable: Boolean(readError) };
+  }
+  throw error || new Error('The server returned no resource catalog.');
+}
 
-  document.getElementById('resource-form').reset();
-  await renderResources();
-});
+const resourceEditor = document.getElementById('resource-editor');
+const resourceForm = document.getElementById('resource-form');
+const resourceErrors = document.getElementById('resource-form-errors');
+const resourceFormStatus = document.getElementById('resource-form-status');
+const resourcesStatus = document.getElementById('resources-status');
+const resourceDeleteButton = document.getElementById('delete-resource');
+let resourceDraft = null;
+let resourceStatusTimer;
+
+let resourceCatalog = null;
+let resourceCatalogUser = null;
+let resourceCatalogRequest = 0;
+let resourceFilter = null;
+
+function resourceWebUrl(value) {
+  try {
+    const url = new URL(value);
+    return ['http:', 'https:'].includes(url.protocol) ? url.href : '';
+  } catch {
+    return '';
+  }
+}
+
+function resourceAction(label, icon, url = '') {
+  const action = document.createElement(url ? 'a' : 'button');
+  action.className = 'resource-action';
+  action.title = label;
+  action.setAttribute('aria-label', label);
+  action.innerHTML = eventSvg(icon);
+  if (url) {
+    action.href = url;
+    action.target = '_blank';
+    action.rel = 'noopener noreferrer';
+  } else {
+    action.type = 'button';
+  }
+  return action;
+}
+
+function showResourceStatus(message) {
+  clearTimeout(resourceStatusTimer);
+  resourcesStatus.textContent = message;
+  resourceStatusTimer = setTimeout(() => { resourcesStatus.textContent = ''; }, 2500);
+}
+
+async function copyResourceLink(url) {
+  try {
+    await navigator.clipboard.writeText(url);
+    showResourceStatus('Link copied.');
+  } catch {
+    showResourceStatus('Could not copy the link.');
+  }
+}
+
+async function shareResourceLink(title, url) {
+  if (typeof navigator.share === 'function') {
+    try {
+      await navigator.share({ title, url });
+      return;
+    } catch (error) {
+      if (error.name === 'AbortError') return;
+    }
+  }
+  await copyResourceLink(url);
+}
+
+function resourceCard(resource) {
+  const card = document.createElement('li');
+  card.className = 'resource-card';
+  const heading = document.createElement('div');
+  heading.className = 'resource-card-heading';
+  const title = document.createElement('h2');
+  const url = resourceWebUrl(resource.url);
+  if (resource.can_edit) {
+    const edit = document.createElement('button');
+    edit.className = 'resource-card-title';
+    edit.type = 'button';
+    edit.textContent = resource.title;
+    edit.title = 'Edit resource';
+    edit.setAttribute('aria-haspopup', 'dialog');
+    edit.addEventListener('click', () => openResourceEditor(resource));
+    title.append(edit);
+  } else if (url) {
+    const link = document.createElement('a');
+    link.className = 'resource-card-title';
+    link.textContent = resource.title;
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    title.append(link);
+  } else {
+    title.className = 'resource-card-title';
+    title.textContent = resource.title;
+  }
+  heading.append(title);
+
+  if (url) {
+    const actions = document.createElement('div');
+    actions.className = 'resource-card-actions';
+    const open = resourceAction('Open link', 'external-link-icon', url);
+    const copy = resourceAction('Copy link', 'copy-icon');
+    const share = resourceAction('Share resource', 'share-icon');
+    copy.addEventListener('click', () => void copyResourceLink(url));
+    share.addEventListener('click', () => void shareResourceLink(resource.title, url));
+    actions.append(open, copy, share);
+    heading.append(actions);
+  }
+
+  card.append(heading);
+  if (resource.description) {
+    const description = document.createElement('p');
+    description.className = 'resource-description';
+    description.textContent = resource.description;
+    card.append(description);
+  }
+  return card;
+}
+
+function resourceTeamCheckbox(team, name, checked) {
+  const label = document.createElement('label');
+  label.className = 'home-team-filter-option';
+  const checkbox = document.createElement('input');
+  checkbox.type = 'checkbox';
+  checkbox.name = name;
+  checkbox.value = team.id;
+  checkbox.checked = checked;
+  const text = document.createElement('span');
+  text.className = 'home-team-filter-option-name';
+  text.textContent = team.name;
+  label.append(checkbox, text);
+  return label;
+}
+
+function showResourceCards() {
+  const list = document.getElementById('resource-list');
+  const catalog = resourceCatalog;
+  const filter = resourceFilter;
+  let resources = catalog?.resources || [];
+  if (filter) {
+    resources = resources.filter(resource => resource.audience_mode === 'everyone'
+      ? filter.everyone
+      : resource.team_ids.some(teamId => filter.teams.has(teamId)));
+  }
+  if (resources.length) {
+    list.replaceChildren(...resources.map(resourceCard));
+  } else {
+    const empty = document.createElement('li');
+    empty.className = 'empty-state';
+    empty.textContent = 'No resources available.';
+    list.replaceChildren(empty);
+  }
+
+  const filterLabel = document.getElementById('resource-filter-label');
+  const count = filter ? catalog?.teams.filter(team => filter.teams.has(team.id)).length || 0 : 0;
+  filterLabel.textContent = !filter ? 'All resources'
+    : count === 0 ? (filter.everyone ? 'App-wide' : 'No teams')
+      : count === 1 ? '1 team' : count + ' teams';
+}
 
 async function renderResources() {
   if (!ensureUserSession()) return;
+  const viewer = currentUser;
+  const userId = viewer.authUserId || viewer.email;
+  const request = ++resourceCatalogRequest;
+  if (resourceCatalogUser !== userId) {
+    resourceCatalog = null;
+    resourceFilter = null;
+    resourceCatalogUser = userId;
+    document.getElementById('add-resource').hidden = true;
+    showResourceCards();
+  }
+  try {
+    const data = await loadResourceCatalog(viewer);
+    if (viewer !== currentUser || request !== resourceCatalogRequest) return;
+    resourceCatalog = data;
+    document.getElementById('add-resource').hidden = !canCreateResource();
+    document.getElementById('resource-load-status').textContent = data.unavailable
+      ? 'Resources need a database update to load.' : '';
+    showResourceCards();
+  } catch (error) {
+    if (viewer !== currentUser || request !== resourceCatalogRequest) return;
+    resourceCatalog = null;
+    document.getElementById('add-resource').hidden = true;
+    document.getElementById('resource-load-status').textContent = 'Resources are temporarily unavailable.';
+    showResourceCards();
+    console.warn('Unable to load resources:', error.message);
+  }
+}
 
-  const resources = await loadResourcesFromSupabase();
-  const list = document.getElementById('resource-list');
-  list.innerHTML = '';
+function canCreateResource() {
+  return Boolean(resourceCatalog?.globalManager || resourceCatalog?.teams.some(team => team.can_manage));
+}
 
-  const targetGroup = getEffectiveGroupName();
-  const localResources = resources.filter(r => currentUser.role === 'super_admin'
-    ? r.groupName === targetGroup
-    : r.groupName === currentUser.groupName);
+const resourceFilterDialog = document.getElementById('resource-filter-dialog');
+const resourceFilterForm = document.getElementById('resource-filter-form');
+const resourceFilterTeams = document.getElementById('resource-filter-teams');
+const resourceFilterSearch = document.getElementById('resource-filter-search');
 
-  if (localResources.length === 0) {
-    list.innerHTML = '<li class="empty-state">No resources added for this group.</li>';
+document.getElementById('resource-filter-button').addEventListener('click', async () => {
+  if (!resourceCatalog) await renderResources();
+  if (!resourceCatalog || resourceFilterDialog.open) return;
+  resourceFilterForm.elements.everyone.checked = Boolean(resourceFilter?.everyone);
+  resourceFilterSearch.value = '';
+  document.getElementById('resource-filter-empty').hidden = true;
+  resourceFilterTeams.replaceChildren(...resourceCatalog.teams.map(team =>
+    resourceTeamCheckbox(team, 'team', Boolean(resourceFilter?.teams.has(team.id)))
+  ));
+  resourceFilterDialog.showModal();
+});
+
+resourceFilterSearch.addEventListener('input', () => {
+  const query = resourceFilterSearch.value.trim().toLocaleLowerCase();
+  for (const team of resourceFilterTeams.children) {
+    team.hidden = !team.textContent.toLocaleLowerCase().includes(query);
+  }
+  document.getElementById('resource-filter-empty').hidden = !query || Boolean(resourceFilterTeams.querySelector(':not([hidden]).home-team-filter-option'));
+});
+
+document.getElementById('resource-filter-show-all').addEventListener('click', () => applyResourceFilter(null));
+document.getElementById('resource-filter-cancel').addEventListener('click', () => resourceFilterDialog.close());
+resourceFilterForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const selected = new FormData(resourceFilterForm);
+  const teams = new Set(selected.getAll('team'));
+  const everyone = selected.has('everyone');
+  applyResourceFilter(everyone || teams.size ? { everyone, teams } : null);
+});
+
+function applyResourceFilter(filter) {
+  resourceFilter = filter;
+  resourceFilterDialog.close();
+  showResourceCards();
+}
+
+function getResourceHostTeam() {
+  const teams = resourceCatalog.teams.filter(team => team.can_manage);
+  const activeTeam = teams.find(team => team.name === getEffectiveGroupName());
+  return activeTeam || teams.find(team => team.is_primary) || teams[0];
+}
+
+function openResourceEditor(resource = null) {
+  if (resourceEditor.open || (resource ? !resource.can_edit : !canCreateResource())) return;
+
+  const { teams, globalManager, mode } = resourceCatalog;
+  const hostTeam = resource ? null : getResourceHostTeam();
+  resourceDraft = {
+    resource, hostTeamId: hostTeam?.id || null, user: currentUser, mode,
+    id: resource?.id || 'res_' + crypto.randomUUID()
+  };
+  resourceForm.reset();
+  resourceFormStatus.textContent = '';
+  document.getElementById('resource-editor-title').textContent = resource ? 'Edit resource' : 'Add resource';
+  resourceDeleteButton.hidden = !resource;
+
+  const { title, url, description, visibility } = resourceForm.elements;
+  if (resource) {
+    title.value = resource.title;
+    url.value = resource.url;
+    description.value = resource.description;
+  }
+  for (const option of visibility.options) {
+    if (option.value === 'everyone') option.disabled = !globalManager;
+    if (option.value === 'all_my_teams') option.disabled = !teams.some(team => team.is_member) && resource?.audience_mode !== 'all_my_teams';
+    if (option.value === 'selected') option.disabled = teams.length === 0
+      && resource?.audience_mode !== 'selected';
+  }
+  visibility.value = resource?.audience_mode || (hostTeam ? 'selected' : 'everyone');
+  const selection = new Set(resource ? resource.team_ids : hostTeam ? [hostTeam.id] : []);
+  document.getElementById('resource-team-choices').replaceChildren(...teams.map(team =>
+    resourceTeamCheckbox(team, 'resourceTeam', selection.has(team.id))
+  ));
+  document.getElementById('resource-other-teams').hidden = !resource?.has_other_selected_teams;
+  updateResourceTeamChoices();
+  resourceEditor.showModal();
+}
+
+function updateResourceTeamChoices() {
+  document.getElementById('resource-teams-field').hidden = resourceForm.elements.visibility.value !== 'selected';
+}
+
+resourceForm.elements.visibility.addEventListener('change', updateResourceTeamChoices);
+document.getElementById('add-resource').addEventListener('click', () => openResourceEditor());
+document.getElementById('close-resource-editor').addEventListener('click', () => resourceEditor.close());
+resourceEditor.addEventListener('cancel', event => {
+  if (resourceEditor.dataset.busy) event.preventDefault();
+});
+resourceEditor.addEventListener('close', () => {
+  resourceDraft = null;
+});
+
+function canSaveResource() {
+  return resourceDraft?.user === currentUser && !resourceEditor.dataset.busy;
+}
+
+async function submitResourceChange(write, failureMessage) {
+  if (resourceDraft.mode === 'legacy') {
+    resourceFormStatus.textContent = 'The database needs the resource sharing update before resources can be changed.';
+    return;
+  }
+  resourceEditor.dataset.busy = 'true';
+  resourceForm.inert = true;
+  resourceFormStatus.textContent = '';
+  try {
+    await write();
+    resourceEditor.close();
+    await renderResources();
+  } catch (error) {
+    resourceFormStatus.textContent = error.code === '42501'
+      ? 'Your access has changed. Reopen Resources and try again.' : failureMessage;
+    console.warn(failureMessage, error.message);
+  } finally {
+    delete resourceEditor.dataset.busy;
+    resourceForm.inert = false;
+  }
+}
+resourceForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!canSaveResource()) return;
+
+  const { title, url, description, visibility } = resourceForm.elements;
+  const { resource, hostTeamId, id, mode } = resourceDraft;
+  const cleanTitle = title.value.replace(/[^\p{L}\p{M}\p{N} .·]/gu, '').trim();
+  const cleanDescription = description.value.replace(/[^\p{L}\p{M}\p{N} .·\n]/gu, '').trim();
+  const cleanUrl = resourceWebUrl(url.value);
+  const checkedTeams = new FormData(resourceForm).getAll('resourceTeam');
+  const audience = visibility.value;
+
+  for (const field of resourceForm.querySelectorAll('[aria-invalid]')) clearResourceFieldError(field);
+  const errors = [
+    [title, !cleanTitle ? 'Enter a title.' : containsBlockedText(title.value) ? 'Remove the blocked terms from the title.' : ''],
+    [url, cleanUrl ? '' : 'Enter a link that starts with https:// or http://.'],
+    [description, containsBlockedText(description.value) ? 'Remove the blocked terms from the description.' : ''],
+    [visibility, !audience ? 'Choose who can see the resource.'
+      : audience === 'selected' && !checkedTeams.length && !resource?.has_other_selected_teams ? 'Select at least one team.' : '']
+  ].filter(([, message]) => message);
+
+  if (errors.length) {
+    for (const [field, message] of errors) {
+      const item = document.createElement('li');
+      item.id = field.id + '-error';
+      item.textContent = message;
+      resourceErrors.append(item);
+      field.setAttribute('aria-invalid', 'true');
+      field.setAttribute('aria-describedby', item.id);
+    }
+    errors[0][0].focus();
     return;
   }
 
-  const isLeader = ['super_admin', 'director', 'admin'].includes(currentUser.role);
+  await submitResourceChange(async () => {
+    if (mode === 'hosted') {
+      const { error } = await window.getSupabaseClient().rpc('gowitness_save_resource', {
+        p_id: id, p_edit: Boolean(resource), p_host_team: hostTeamId,
+        p_title: cleanTitle, p_url: cleanUrl, p_description: cleanDescription,
+        p_audience: audience, p_team_ids: audience === 'selected' ? checkedTeams : []
+      });
+      if (error) throw error;
+      return;
+    }
+    const joinedIds = new Set(resourceCatalog.teams.map(team => team.id));
+    const retainedTeams = resource?.audience_mode === 'selected'
+      ? resource.team_ids.filter(id => !joinedIds.has(id)) : [];
+    const teamIds = audience === 'selected' ? [...checkedTeams, ...retainedTeams] : audience === 'everyone' ? []
+      : resource?.audience_mode === audience ? resource.team_ids
+        : resourceCatalog.teams.filter(team => team.is_member).map(team => team.id);
+    const records = getStoredArray('evangelism_resources').filter(row =>
+      row.id !== id && !(resource?.audience_mode === 'everyone' && row.defaultKey && row.defaultKey === resource.defaultKey)
+    );
+    records.unshift({
+      id, group_id: resource ? resource.group_id : hostTeamId, title: cleanTitle, url: cleanUrl,
+      description: cleanDescription, audience_mode: audience, team_ids: teamIds
+    });
+    localStorage.setItem('evangelism_resources', JSON.stringify(records));
+  }, 'Could not save the resource. Try again.');
+});
 
-  localResources.forEach(res => {
-    const li = document.createElement('li');
-    li.className = 'resource-item';
-    li.innerHTML = `
-      <div class="resource-info">
-        <h4><a href="${escapeHtml(res.url)}" target="_blank" rel="noopener">📄 ${escapeHtml(res.title)}</a></h4>
-        <p class="resource-desc">${escapeHtml(res.desc || 'Resource Link')}</p>
-      </div>
-      ${isLeader ? `
-        <div class="log-actions" style="border:none; padding:0; margin:0;">
-          <button class="btn-action edit" onclick="openEditResourceModal('${escapeHtml(String(res.id))}')">Edit</button>
-          <button class="btn-action delete" onclick="deleteResource('${escapeHtml(String(res.id))}')">Delete</button>
-        </div>
-      ` : ''}
-    `;
-    list.appendChild(li);
-  });
+function clearResourceFieldError(field) {
+  document.getElementById(field.id + '-error')?.remove();
+  field.removeAttribute('aria-invalid');
+  field.removeAttribute('aria-describedby');
 }
 
-window.openEditResourceModal = function(id) {
-  const resources = JSON.parse(localStorage.getItem('evangelism_resources') || '[]');
-  const res = resources.find(r => String(r.id) === String(id));
-  if (!res) return;
-
-  document.getElementById('edit-resource-id').value = String(res.id);
-  document.getElementById('edit-resource-title').value = res.title;
-  document.getElementById('edit-resource-url').value = res.url;
-  document.getElementById('edit-resource-desc').value = res.desc;
-  document.getElementById('edit-resource-is-default').checked = res.isDefault === true;
-
-  document.getElementById('edit-resource-modal').classList.add('active');
-};
-
-document.getElementById('close-resource-modal-btn').addEventListener('click', () => {
-  document.getElementById('edit-resource-modal').classList.remove('active');
+resourceForm.addEventListener('input', event => {
+  const field = event.target.name === 'resourceTeam' ? resourceForm.elements.visibility : event.target;
+  clearResourceFieldError(field);
+  resourceFormStatus.textContent = '';
+});
+resourceForm.addEventListener('reset', () => {
+  for (const field of resourceForm.querySelectorAll('[aria-invalid]')) clearResourceFieldError(field);
 });
 
-document.getElementById('edit-resource-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const id = String(document.getElementById('edit-resource-id').value);
-  const resources = JSON.parse(localStorage.getItem('evangelism_resources') || '[]');
-  const index = resources.findIndex(r => String(r.id) === id);
-
-  if (index !== -1) {
-    resources[index].title = document.getElementById('edit-resource-title').value;
-    resources[index].url = document.getElementById('edit-resource-url').value;
-    resources[index].desc = document.getElementById('edit-resource-desc').value;
-    const isDefault = currentUser.role === 'super_admin' && document.getElementById('edit-resource-is-default').checked;
-    const defaultKey = resources[index].defaultKey || `default-${id}`;
-    resources[index].isDefault = isDefault;
-    resources[index].defaultKey = isDefault ? defaultKey : '';
-
-    const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
-    if (supabase) {
-      try {
-        const updateValues = {
-          title: resources[index].title,
-          url: resources[index].url,
-          description: resources[index].desc,
-          is_default: isDefault,
-          default_key: isDefault ? defaultKey : null,
-          updated_at: new Date().toISOString()
-        };
-        const { data: existingResource, error: resourceError } = await supabase
-          .from('resources')
-          .select('group_id, default_key')
-          .eq('id', id)
-          .single();
-        if (resourceError) throw new Error(resourceError.message);
-
-        const { error: updateError } = await supabase
-          .from('resources')
-          .update(updateValues)
-          .eq('id', id);
-
-        if (updateError) {
-          throw new Error(updateError.message);
-        } else {
-          console.log('Resource updated in Supabase:', id);
-        }
-
-        if (isDefault) {
-          const { error: sharedUpdateError } = await supabase
-            .from('resources')
-            .update(updateValues)
-            .eq('default_key', defaultKey)
-            .neq('id', id);
-          if (sharedUpdateError) throw new Error(sharedUpdateError.message);
-
-          const { data: groups, error: groupsError } = await supabase
-            .from('groups')
-            .select('id');
-          if (groupsError) throw new Error(groupsError.message);
-          const rows = groups
-            .filter(group => String(group.id) !== String(existingResource.group_id))
-            .map(group => ({
-              id: `${defaultKey}_${group.id}`,
-              group_id: group.id,
-              ...updateValues,
-              default_key: defaultKey
-            }));
-          if (rows.length) {
-            const { error: upsertError } = await supabase
-              .from('resources')
-              .upsert(rows, { onConflict: 'id' });
-            if (upsertError) throw new Error(upsertError.message);
-          }
-        } else if (existingResource.default_key) {
-          const { error: removeDefaultError } = await supabase
-            .from('resources')
-            .update({ is_default: false, default_key: null, updated_at: new Date().toISOString() })
-            .eq('default_key', existingResource.default_key)
-            .neq('id', id);
-          if (removeDefaultError) throw new Error(removeDefaultError.message);
-        }
-      } catch (err) {
-        alert(`Unable to update the resource: ${err.message}`);
-        return;
-      }
+resourceDeleteButton.addEventListener('click', async () => {
+  if (!canSaveResource() || !resourceDraft.resource || !confirm('Delete this resource?')) return;
+  const { id, mode, resource } = resourceDraft;
+  await submitResourceChange(async () => {
+    if (mode === 'hosted') {
+      const { error } = await window.getSupabaseClient().rpc('gowitness_delete_resource', { p_id: id });
+      if (error) throw error;
+      return;
     }
-
-    localStorage.setItem('evangelism_resources', JSON.stringify(resources));
-    document.getElementById('edit-resource-modal').classList.remove('active');
-    await renderResources();
-  }
+    const records = getStoredArray('evangelism_resources').filter(row =>
+      row.id !== id && !(resource.defaultKey && row.defaultKey === resource.defaultKey)
+    );
+    localStorage.setItem('evangelism_resources', JSON.stringify(records));
+  }, 'Could not delete the resource. Try again.');
 });
-
-window.deleteResource = async function(id) {
-  if (confirm('Delete this resource?')) {
-    const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
-    if (supabase) {
-      try {
-        const { error: deleteError } = await supabase
-          .from('resources')
-          .delete()
-          .eq('id', String(id));
-
-        if (deleteError) {
-          throw new Error(deleteError.message);
-        } else {
-          console.log('Resource deleted from Supabase:', id);
-        }
-      } catch (err) {
-        alert(`Unable to delete the resource: ${err.message}`);
-        return;
-      }
-    }
-
-    let resources = JSON.parse(localStorage.getItem('evangelism_resources') || '[]');
-    resources = resources.filter(r => String(r.id) !== String(id));
-    localStorage.setItem('evangelism_resources', JSON.stringify(resources));
-    await renderResources();
-  }
-};
 
 // --- TEAM MANAGEMENT (DIRECTOR & ADMIN LEVEL) ---
 document.getElementById('rename-team-form').addEventListener('submit', async (e) => {
@@ -7608,7 +7775,7 @@ async function renderTeamStats(logs = null) {
     `).join('');
     topDaysEmpty.hidden = rankedDays.length > 0;
   }
-  renderPersonalGoal(groupLogs);
+  if (!document.querySelector('[aria-labelledby="account-goals-title"]')?.hidden) renderPersonalGoal(groupLogs);
   renderExpandedStats(relevantLogs);
 }
 
@@ -7787,7 +7954,6 @@ document.getElementById('appoint-director-form').addEventListener('submit', asyn
         }
         resolvedGroupId = insertedGroup[0].id;
 
-        await seedDefaultResourcesForGroup(groupName, resolvedGroupId, supabase);
       }
 
       if (!existingGroup || !existingGroup.length || groupCountry) {
@@ -7827,7 +7993,6 @@ document.getElementById('appoint-director-form').addEventListener('submit', asyn
     }
 
     if (!supabase) {
-      await seedDefaultResourcesForGroup(groupName, groupId, null);
       await saveGroupCountry(groupName, groupId, groupCountry);
       await saveNeedGodGroupCategory(groupName, groupId, needGodNet);
     }
@@ -9752,6 +9917,7 @@ document.getElementById('set-password-form').addEventListener('submit', async (e
 
   localStorage.removeItem(STAY_SIGNED_IN_KEY);
   currentUser = null;
+  weeklyGoals.clear();
   dashboardScreen.classList.remove('active');
   authScreen.classList.add('active');
   document.getElementById('set-password-modal').classList.remove('active');

@@ -49,11 +49,19 @@ Apply [the event organizer names migration](supabase/migrations/20261214200000_e
 
 Apply [the dashboard team catalog migration](supabase/migrations/20261214190000_dashboard_team_catalog.sql) to let every signed-in role see all team names in the Home team filter. It exposes only team IDs and names to the authenticated app.
 
+Weekly goals run Wednesday through Tuesday, with a fresh start at creation. The first partial week earns credit only when completed. Target edits apply immediately. Reactions are scoped to the current primary team and week. This replaces the unreleased daily preview without importing its sample settings.
+
+Apply [the weekly goals migration](supabase/migrations/20261215010000_weekly_goals.sql) before serving the matching build. It installs the authenticated goal RPC, private target history, celebration receipts and a server timestamp for newly logged chats. Profile group membership determines the primary roster and reset zone. No historical chat backfill is required. If linked witness tables are added later, rerun the migration to include them. To roll back the UI, serve the previous build and retain the private tables and timestamp trigger. The old weekly Account section is hidden and its browser data is preserved.
+
+On localhost only, a missing goal RPC enables a clearly labeled personal preview. Its settings stay on that device and are never shared or imported automatically. Reload after installing the migration. Run `node tests/weekly-goals.mjs` with PGlite installed (or set `PGLITE_PATH` to its module entry) to exercise a disposable database with fictional profiles.
+
+Apply [the resource audiences migration](supabase/migrations/20261214210000_resource_audiences.sql) after the event audience and event membership fallback migrations, as part of deploying the matching app. It preserves team-only links, shows each legacy app-wide default once, and retains its previous copies for recovery. Resource filters and team selections use the signed-in account's memberships. App owners and Super Admins can manage any resource and change its visibility to Everyone in GoWitness. All My Teams uses the account's memberships when that audience is first saved. Editing the resource keeps that audience.
+
 Apply [the RSVP cutoff migration](supabase/migrations/20261214171000_close_ended_event_rsvps.sql) after the event audience migration. The database closes RSVPs five hours after single-day outings start and at the end of the final local day for multi-day outings. Saved responses stay available in the event catalog.
 
 ## Voice memo autofill
 
-GoWitness transcribes its own audio recordings on-device. When browser recording is unavailable, users can dictate into the fallback transcript box with their device keyboard; keyboard-provider audio handling depends on the device and keyboard settings and is outside GoWitness. For signed-in users, the `parse-chat-transcript` Edge Function sends the transcript and its local reference time to Gemini 3.5 Flash-Lite and returns form fields for review. The app falls back to its on-device parser if the service is unavailable.
+GoWitness transcribes its own audio recordings on-device. Users can also dictate into the fallback transcript box using their keyboard's privacy settings. Choose **Faster** to fill the form using the built-in parser, or **Better** to send the transcript and its local reference time to Gemini 3.5 Flash-Lite through `parse-chat-transcript`. Better is the default and falls back to the built-in parser if Gemini is unavailable. GoWitness remembers the choice per account in that browser.
 
 Store `LOG_CHAT_AUTOFILL` as a Supabase Edge Function secret. Use a billing-enabled Gemini API project for transcripts that contain personal details and use fictional memos for development checks. [Supabase secrets](https://supabase.com/docs/guides/functions/secrets) · [Gemini data terms](https://ai.google.dev/gemini-api/terms#paid-services)
 

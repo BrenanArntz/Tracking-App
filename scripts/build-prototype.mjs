@@ -34,7 +34,7 @@ if (stampSource) {
 } else {
   // Only publish browser assets. The source tree also contains database and development files.
   const appFiles = [
-    'app.js', 'config.js', 'manifest.json', 'release-history.js', 'release-notes.js',
+    'app.js', 'weekly-goals.js', 'config.js', 'form-fields.js', 'manifest.json', 'release-history.js', 'release-notes.js',
     'signup.html', 'signup.js', 'style.css', 'supabase.js', 'sw.js',
     'text-validation.mjs', 'voice-memo-fields.mjs', 'voice-transcription-worker.js',
     'voice-transcription.js',

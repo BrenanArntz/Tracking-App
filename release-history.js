@@ -1,4 +1,5 @@
 const updateVersions = {
+  '2026-12-15': '0.6.0',
   '2026-12-14': '0.5.1',
   '2026-12-13': '0.5.0',
   '2026-12-12': '0.4.0',
@@ -10,6 +11,20 @@ const updateVersions = {
 
 // Record shipped changes newest first. A new release on the same day can supply its own version.
 const updateEntries = [
+  ["2026-12-15", "Chat counts now appear in green in Home’s witnessing lists."],
+  ["2026-12-15", "Set a weekly goal for chats or minutes, review your progress, and cheer on teammates."],
+  ["2026-12-15", "Added more breathing room around the streak and goal on Home."],
+  ["2026-12-15", "Find instructions on Home for adding GoWitness to your iPhone, iPad, or Android Home Screen."],
+  ["2026-12-14", "Spot your primary team on Account by its gold star."],
+  ["2026-12-14", "Set a daily goal for chats or minutes and follow your primary team’s progress on Home."],
+  ["2026-12-14", "Updated how skip days build up to protect your witnessing streak."],
+  ["2026-12-14", "Find your own teams in Resources and share existing links app-wide with owner access."],
+  ["2026-12-14", "Choose who can see a resource and filter your Resources by team or app-wide access."],
+  ["2026-12-14", "Browse Resources in a compact list with quick actions to open, copy, and share links."],
+  ["2026-12-14", "Keep text fields visible above the mobile keyboard and expand notes as you type."],
+  ["2026-12-14", "Refresh the GoWitness browser-tab icon on phones."],
+  ["2026-12-14", "Keep Home activity headings aligned on phones and start the team filter on your primary team."],
+  ["2026-12-14", "Choose faster on-device autofill or Gemini in the compact recorder and set progress by saying its number."],
   ["2026-12-14", "See the GoWitness wordmark in the app and the new square GoWitness icon in browser tabs."],
   ["2026-12-14", "Use Gemini to fill in chat details from a voice memo transcript before saving."],
   ["2026-12-14", "See the start time first on event cards, with the date highlighted in bold."],

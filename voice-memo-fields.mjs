@@ -25,6 +25,25 @@ function spokenNumber(value) {
   return tens < 0 ? voiceNumbers.indexOf(first) : (tens + 2) * 10 + (second ? voiceNumbers.indexOf(second) : 0);
 }
 
+const numberedProgressPattern = new RegExp('\\b(?:'
+  + '(progress(?:\\s+(?:is|was))?)\\b\\s*[:,\\-]?\\s*(?:number\\s*#?\\s*)?|'
+  + '((?:(?:he|she|they|it|who)\\s+(?:is|was|are|were)\\s+(?:a\\s+)?|(?:got|made it)\\s+to\\s+))?number\\s*#?\\s*)'
+  + '([0-8]|' + voiceNumbers.slice(0, 9).join('|') + ')\\b(?![.:/\\-]\\d)', 'gi');
+
+function readNumberedVoiceProgress(transcript) {
+  let outcome;
+  const text = transcript.replace(numberedProgressPattern, (phrase, label, subject, number, index) => {
+    const before = transcript.slice(0, index);
+    const after = transcript.slice(index + phrase.length);
+    if (/\b(?:not|never|wasn['’]t|isn['’]t)(?:\s+a)?\s*$/i.test(before)) return phrase;
+    if (!label && !subject && (/\b(?:address|apartment|booth|bus|exit|gate|house|phone|question|room|route|seat|table|unit)\s*$/i.test(before)
+      || /^\s+(?:minutes?|hours?|days?|people|persons?)\b/i.test(after))) return phrase;
+    outcome = spokenNumber(number);
+    return ', ';
+  });
+  return { text, outcome };
+}
+
 function voiceText(value, field = '') {
   const punctuation = { notes: /[^\p{L}\p{M}\p{N} .·\n-]/gu, person: /[^\p{L}\p{M}\p{N} .·’'-]/gu, location: /[^\p{L}\p{M}\p{N} .·-]/gu };
   const cleaned = value?.replace(punctuation[field] ?? /[^\p{L}\p{M}\p{N} .·]/gu, '')
@@ -66,7 +85,7 @@ function voiceDurationOption(minutes, durationOptions) {
   )[0];
 }
 
-export function normalizeGeminiVoiceMemo(fields, durationOptions) {
+export function normalizeGeminiVoiceMemo(fields, durationOptions, transcript = '') {
   if (!fields || typeof fields !== 'object' || Array.isArray(fields)) return null;
 
   const text = (value, field) => typeof value === 'string' ? voiceText(value, field) : '';
@@ -79,6 +98,7 @@ export function normalizeGeminiVoiceMemo(fields, durationOptions) {
   let professions = count(fields.professions);
   if (hearers !== undefined && professions !== undefined && hearers < professions) hearers = professions = undefined;
   const durationMinutes = fields.durationMinutes >= 1 && fields.durationMinutes <= 1440 ? fields.durationMinutes : undefined;
+  const modelOutcome = Number.isInteger(fields.outcome) && fields.outcome >= 0 && fields.outcome <= 8 ? fields.outcome : undefined;
 
   return {
     person: text(fields.person, 'person'),
@@ -86,7 +106,7 @@ export function normalizeGeminiVoiceMemo(fields, durationOptions) {
     church: text(fields.church),
     duration: voiceDurationOption(durationMinutes, durationOptions),
     occurredAt: date || time ? date + 'T' + time : undefined,
-    outcome: Number.isInteger(fields.outcome) && fields.outcome >= 0 && fields.outcome <= 8 ? fields.outcome : undefined,
+    outcome: readNumberedVoiceProgress(transcript).outcome ?? modelOutcome,
     hearers,
     professions,
     witnessNames: Array.isArray(fields.witnessNames) ? fields.witnessNames.slice(0, 20).map(name => text(name, 'person')).filter(Boolean) : [],
@@ -374,7 +394,8 @@ function separateSpokenFieldLabels(text) {
 }
 
 export function extractVoiceMemo(text, timestamp, durationOptions, now = new Date(timestamp)) {
-  text = separateSpokenFieldLabels(text.replace(voiceHesitations, ' ').replace(/[ \t]+/g, ' ')
+  const numberedProgress = readNumberedVoiceProgress(text.replace(voiceHesitations, ' '));
+  text = separateSpokenFieldLabels(numberedProgress.text.replace(/[ \t]+/g, ' ')
     .replace(/\bname\s+(?:slash\s+s|s in brackets)\b/gi, 'names')
     .replace(/\b(?:[Mm]r|[Mm]rs|[Mm]s|[Mm]iss|[Dd]r)\.?\s+(?=\p{Lu})/gu, '')
     .replace(/\b(St|Mt)\.\s+(?=\p{Lu})/gu, '$1 '));
@@ -414,7 +435,7 @@ export function extractVoiceMemo(text, timestamp, durationOptions, now = new Dat
   const progressMatches = progressRules.flatMap(([value, pattern]) => [...text.matchAll(pattern)]
     .filter((match) => value !== 7 || !/\b(?:nobody|no one|never|not|didn.t)\s*$/i.test(text.slice(0, match.index)))
     .map((match) => ({ value, index: match.index, phrase: match[0] }))).sort((a, b) => a.index - b.index);
-  let outcome = progressMatches.at(-1)?.value;
+  let outcome = numberedProgress.outcome ?? progressMatches.at(-1)?.value;
   const relativeTime = [...text.matchAll(voiceRelativeTime)].at(-1);
   const withoutRelativeTime = text.replace(voiceRelativeTime, ' ');
   const locationText = progressMatches.reduce((remaining, { phrase }) =>
@@ -452,7 +473,7 @@ export function extractVoiceMemo(text, timestamp, durationOptions, now = new Dat
   };
   let hearers = count('heard(?: the gospel)?\\b');
   let professions = count('(?:professed(?: faith)?|made (?:a )?profession of faith)\\b');
-  if (outcome === 7 && professions === '0') outcome = 6;
+  if (numberedProgress.outcome === undefined && outcome === 7 && professions === '0') outcome = 6;
   if (hearers && professions && Number(hearers) < Number(professions)) hearers = professions = '';
   if (outcome === 7) {
     hearers ??= professions || '1';

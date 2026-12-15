@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>GoWitness</title>
-  <link rel="icon" href="icons/favicon-32.png" type="image/png" sizes="32x32">
-  <link rel="icon" href="icons/gowitness-mark.svg" type="image/svg+xml" sizes="any">
+  <link rel="icon" href="icons/gowitness-mark.svg?v=x02" type="image/svg+xml" sizes="any">
+  <link rel="icon" href="icons/favicon-32.png?v=x02" type="image/png" sizes="32x32">
   
   <!-- PWA & Mobile Add to Home Screen Support -->
   <link rel="manifest" href="manifest.json">
@@ -17,7 +17,7 @@
   <meta name="apple-mobile-web-app-title" content="GoWitness">
   <link rel="apple-touch-icon" href="icons/trackerlogo.png" sizes="180x180">
   
-  <link rel="stylesheet" href="style.css?v=83">
+  <link rel="stylesheet" href="style.css?v=93">
 </head>
 <body>
   <svg hidden aria-hidden="true">
@@ -81,6 +81,9 @@
     <symbol id="plus-icon" viewBox="0 0 24 24">
       <path d="M12 5v14M5 12h14"/>
     </symbol>
+    <symbol id="team-filter-icon" viewBox="0 0 24 24">
+      <path d="M4 5h16l-6.5 7.3V19l-3 1v-7.7L4 5Z"/>
+    </symbol>
     <symbol id="circle-check-icon" viewBox="0 0 24 24">
       <circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>
     </symbol>
@@ -103,6 +106,16 @@
     </symbol>
     <symbol id="save-icon" viewBox="0 0 24 24">
       <path d="M5 3h12l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm2 0v6h10V3M7 21v-7h10v7"/>
+    </symbol>
+    <symbol id="external-link-icon" viewBox="0 0 24 24">
+      <path d="M14 4h6v6m0-6-9 9m-2-8H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3"/>
+    </symbol>
+    <symbol id="copy-icon" viewBox="0 0 24 24">
+      <rect x="8" y="8" width="12" height="12" rx="2"/>
+      <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>
+    </symbol>
+    <symbol id="share-icon" viewBox="0 0 24 24">
+      <path d="M12 15V3m-4 4 4-4 4 4M7 10H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2h-1"/>
     </symbol>
     <symbol id="trash-icon" viewBox="0 0 24 24">
       <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v6m4-6v6"/>
@@ -208,7 +221,7 @@
             <div class="home-welcome-heading">
               <h1 id="home-welcome-title">Go serve your king!</h1>
               <button type="button" id="home-team-filter-button" class="home-team-filter-button" aria-haspopup="dialog" aria-controls="home-team-filter-dialog">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6.5 7.3V19l-3 1v-7.7L4 5Z"/></svg>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#team-filter-icon"/></svg>
                 <span id="home-team-filter-label">Teams</span>
               </button>
             </div>
@@ -221,12 +234,53 @@
               </div>
             </section>
             <p id="skip-day-balance" class="skip-day-balance" hidden><strong id="skip-day-count"></strong><span id="skip-day-label"></span></p>
+            <section id="weekly-goal" class="goal-ui" aria-label="Weekly goal" hidden></section>
             <p id="home-welcome-subtitle" class="home-welcome-subtitle">Welcome back</p>
           </section>
           <div id="home-dashboard-content"></div>
           <ul class="recent-chat-totals" id="recent-chat-totals" aria-label="Recent witnessing totals"></ul>
           <ul class="recent-chat-totals" id="home-team-totals" aria-label="Recent team chats"></ul>
-          <p class="last-update-note">Last update <time id="home-release-time" datetime="2026-12-12T08:03:00.000Z">12/12/26, 3:03 a.m.</time></p>
+          <p class="last-update-note">Last update <time id="home-release-time" datetime="2026-12-15T06:07:26.246Z">12/15/26, 1:07 a.m.</time></p>
+          <section id="home-install" aria-labelledby="home-install-title">
+            <div class="install-heading">
+              <svg viewBox="0 0 28 28" aria-hidden="true">
+                <rect x="2" y="3" width="16" height="21" rx="2.8"/><path d="M8 21h3"/>
+                <rect x="14" y="10" width="11" height="16" rx="2.3" fill="var(--soft)"/><path d="M18 23h3"/>
+              </svg>
+              <h2 id="home-install-title">Add GoWitness to your Home Screen</h2>
+            </div>
+            <p>Open GoWitness with one tap to log your next chat. Choose your device to see how.</p>
+            <div class="install-devices">
+              <button type="button" aria-expanded="false" aria-controls="install-apple">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 5h4M11 19h2"/></svg>
+                iPhone / iPad
+              </button>
+              <button type="button" aria-expanded="false" aria-controls="install-android">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16a9 9 0 0 1 18 0H3ZM5 4l3 4m11-4-3 4M8 12h.2m7.6 0h.2M6 19h12"/></svg>
+                Android
+              </button>
+            </div>
+            <div id="install-apple" hidden>
+              <h3>In Safari</h3>
+              <ol>
+                <li>Open GoWitness in <strong>Safari</strong> on your iPhone or iPad.</li>
+                <li>Tap <strong>Share</strong> <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#share-icon"/></svg> in the toolbar or page menu.</li>
+                <li>Scroll down and choose <strong>Add to Home Screen</strong>.</li>
+                <li>Turn on <strong>Open as Web App</strong> if shown, then tap <strong>Add</strong>.</li>
+              </ol>
+              <a href="https://support.apple.com/guide/iphone/open-as-web-app-iphea86e5236/ios" target="_blank" rel="noopener noreferrer">Apple’s Safari guide ↗</a>
+            </div>
+            <div id="install-android" hidden>
+              <h3>In Chrome</h3>
+              <ol>
+                <li>Open GoWitness in <strong>Chrome</strong> on your Android device.</li>
+                <li>Tap <strong>More ⋮</strong> beside the address bar.</li>
+                <li>Choose <strong>Add to home screen</strong>, then <strong>Install</strong>.</li>
+                <li>Follow the prompts. If you see <strong>Create shortcut</strong> instead, choose it and tap <strong>Add</strong>.</li>
+              </ol>
+              <a href="https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DAndroid&amp;hl=en" target="_blank" rel="noopener noreferrer">Google’s Chrome guide ↗</a>
+            </div>
+          </section>
           <section class="dashboard-today-chats" id="dashboard-today-chats" aria-labelledby="dashboard-today-chats-title">
             <h2 id="dashboard-today-chats-title"><button type="button" class="dashboard-section-toggle" aria-expanded="true" aria-controls="dashboard-today-chat-content">Today’s Chats <span id="dashboard-today-chat-count" class="count"></span></button></h2>
             <div id="dashboard-today-chat-content">
@@ -597,7 +651,7 @@
           <details class="section account-disclosure" id="account-chats">
             <summary>Chats</summary>
           </details>
-          <section class="section account-section" aria-labelledby="account-goals-title">
+          <section class="section account-section" aria-labelledby="account-goals-title" hidden>
             <div class="account-section-heading"><h2 id="account-goals-title">Personal Goals</h2><button type="button" class="icon-button" id="create-goal" aria-label="Create a personal goal">+</button></div>
             <div id="personal-goal-list">
               <article class="goal-row" aria-labelledby="personal-goal-title">
@@ -745,37 +799,23 @@
 
         <!-- TAB 3: RESOURCES -->
         <div id="tab-resources" class="tab-content">
-          <div class="card">
-            <h3>Group Training & Resource Library</h3>
-            <ul id="resource-list" class="log-list">
-              <li class="empty-state">No resources available.</li>
-            </ul>
+          <div class="events-heading">
+            <h1>Resources</h1>
+            <div class="resource-heading-actions">
+              <button type="button" id="resource-filter-button" class="home-team-filter-button" aria-haspopup="dialog" aria-controls="resource-filter-dialog" title="Filter resources">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#team-filter-icon"/></svg>
+                <span id="resource-filter-label">All resources</span>
+              </button>
+              <button type="button" class="btn primary event-icon-button" id="add-resource" aria-label="Add resource" title="Add resource" aria-haspopup="dialog" aria-controls="resource-editor" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#plus-icon"/></svg>
+              </button>
+            </div>
           </div>
-
-          <div class="card" id="add-resource-card" style="display: none;">
-            <h3>Add Group Resource</h3>
-            <form id="resource-form">
-              <div class="form-group">
-                <label for="resource-title">Resource Title</label>
-                <input type="text" id="resource-title" placeholder="e.g., Gospel Presentation Slides" required>
-              </div>
-              <div class="form-group">
-                <label for="resource-url">Resource Link(URL)</label>
-                <input type="url" id="resource-url" placeholder="https://docs.google.com/..." required>
-              </div>
-              <div class="form-group">
-                <label for="resource-desc">Description (Optional)</label>
-                <input type="text" id="resource-desc" placeholder="Brief outline of this material">
-              </div>
-              <label id="resource-default-row" class="checkbox-label" style="display: none;" for="resource-is-default">
-                <input type="checkbox" id="resource-is-default">
-                <span>Make this a default resource for every group</span>
-              </label>
-              <button type="submit" class="btn primary">Add Resource</button>
-            </form>
-          </div>
-
-          <p class="homescreen-note">Tip: Download this app to your home screen for quick access anytime.</p>
+          <ul id="resource-list">
+            <li class="empty-state">No resources available.</li>
+          </ul>
+          <p id="resource-load-status" role="status"></p>
+          <p id="resources-status" role="status"></p>
         </div>
 
         <!-- TAB 4: OUR TEAM -->
@@ -1104,8 +1144,8 @@
             </div>
             <div class="chat-field-options recent-event-options" id="event-address-options" role="group" aria-label="Recent event addresses" hidden></div>
           </div>
-          <textarea name="description" rows="1" aria-label="Description" maxlength="1200" autocomplete="off" placeholder="Description" class="auto-grow"></textarea>
-          <textarea name="instructions" rows="1" aria-label="Instructions" maxlength="1200" autocomplete="off" placeholder="Instructions" class="auto-grow"></textarea>
+          <textarea name="description" rows="1" aria-label="Description" maxlength="1200" autocomplete="off" placeholder="Description"></textarea>
+          <textarea name="instructions" rows="1" aria-label="Instructions" maxlength="1200" autocomplete="off" placeholder="Instructions"></textarea>
         </div>
         <div aria-live="polite"><ul class="field-errors"></ul></div>
         <p id="event-form-status" role="status"></p>
@@ -1175,35 +1215,67 @@
       </form>
     </dialog>
 
-    <!-- RESOURCE EDIT MODAL -->
-    <div id="edit-resource-modal" class="modal">
-      <div class="modal-content card">
-        <div class="modal-header">
-          <h3>Edit Resource</h3>
-          <button id="close-resource-modal-btn" class="btn-text" type="button" aria-label="Close">&times;</button>
-        </div>
-        <form id="edit-resource-form">
-          <input type="hidden" id="edit-resource-id">
-          <div class="form-group">
-            <label for="edit-resource-title">Resource Title</label>
-            <input type="text" id="edit-resource-title" required>
-          </div>
-          <div class="form-group">
-            <label for="edit-resource-url">Resource Link (URL)</label>
-            <input type="url" id="edit-resource-url" required>
-          </div>
-          <div class="form-group">
-            <label for="edit-resource-desc">Description</label>
-            <input type="text" id="edit-resource-desc">
-          </div>
-          <label id="edit-resource-default-row" class="checkbox-label" style="display: none;" for="edit-resource-is-default">
-            <input type="checkbox" id="edit-resource-is-default">
-            <span>Make this a default resource for every group</span>
+    <dialog id="resource-editor" aria-labelledby="resource-editor-title">
+      <h2 id="resource-editor-title" tabindex="-1" autofocus>Add resource</h2>
+      <form id="resource-form" novalidate>
+        <div class="fields">
+          <label for="resource-title">Title
+            <input type="text" id="resource-title" name="title" placeholder="Gospel presentation slides" maxlength="300" required>
           </label>
-          <button type="submit" class="btn primary">Update Resource</button>
-        </form>
+          <label for="resource-url">Link
+            <input type="url" id="resource-url" name="url" placeholder="https://example.org" maxlength="4096" required>
+          </label>
+          <label for="resource-desc">Description
+            <textarea id="resource-desc" name="description" maxlength="5000" rows="2"></textarea>
+          </label>
+          <label for="resource-visibility">Visible to
+            <select id="resource-visibility" name="visibility">
+              <option value="everyone">Everyone in GoWitness</option>
+              <option value="selected" selected>Selected Teams</option>
+              <option value="all_my_teams">All My Teams</option>
+            </select>
+          </label>
+          <fieldset id="resource-teams-field">
+            <legend>Select teams</legend>
+            <div id="resource-team-choices" class="home-team-filter-options"></div>
+            <p id="resource-other-teams" class="subtitle" hidden>Teams already selected outside this list will keep access.</p>
+          </fieldset>
+        </div>
+        <ul id="resource-form-errors" aria-live="polite"></ul>
+        <p id="resource-form-status" role="status"></p>
+        <div class="form-actions">
+          <button type="submit" class="btn primary event-icon-button" aria-label="Save resource" title="Save resource">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#save-icon"/></svg>
+          </button>
+          <button type="button" class="btn outline" id="close-resource-editor">Cancel</button>
+          <button type="button" class="btn outline event-icon-button" id="delete-resource" aria-label="Delete resource" title="Delete resource" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#trash-icon"/></svg>
+          </button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="resource-filter-dialog" aria-labelledby="resource-filter-title">
+      <h2 id="resource-filter-title" tabindex="-1" autofocus>Filter Resources</h2>
+      <label class="home-team-filter-search" for="resource-filter-search">
+        <span>Search teams</span>
+        <input id="resource-filter-search" type="search" placeholder="Search teams" autocomplete="off">
+      </label>
+      <div class="home-team-filter-actions">
+        <button type="button" class="btn-text small" id="resource-filter-show-all">Show all resources</button>
       </div>
-    </div>
+      <form id="resource-filter-form">
+        <div class="home-team-filter-options" role="group" aria-label="Resource audiences">
+          <label class="home-team-filter-option"><input type="checkbox" name="everyone"> Everyone in GoWitness</label>
+          <div id="resource-filter-teams"></div>
+          <p class="empty-state" id="resource-filter-empty" hidden>No teams match your search.</p>
+        </div>
+        <div class="chat-date-time-actions">
+          <button type="button" class="btn outline" id="resource-filter-cancel">Cancel</button>
+          <button type="submit" class="btn primary">Apply</button>
+        </div>
+      </form>
+    </dialog>
 
     <!-- USER EDIT MODAL (FOR SUPER ADMIN & DIRECTORS) -->
     <div id="edit-user-modal" class="modal">
@@ -1362,6 +1434,8 @@
         </div>
       </form>
     </dialog>
+    <dialog id="weekly-goal-dialog" class="goal-ui" aria-labelledby="weekly-goal-title"></dialog>
+    <div id="goal-celebration" role="status" aria-live="polite"></div>
     <dialog id="chat-progress-picker" aria-labelledby="chat-progress-picker-title">
       <div class="chat-progress-picker-heading">
         <button type="button" class="chat-progress-picker-action" id="voice-from-progress" aria-haspopup="dialog" aria-controls="voice-memo" aria-label="Record a voice memo" title="Record a voice memo">
@@ -1406,20 +1480,17 @@
       <div id="calendar-day-chats"></div>
     </dialog>
     <dialog id="voice-memo" aria-labelledby="voice-memo-title">
-      <h2 id="voice-memo-title">Voice memo</h2>
+      <h2 id="voice-memo-title">Record your chat details</h2>
       <p id="voice-memo-status" role="status"></p>
-      <p id="voice-memo-privacy">GoWitness recordings are transcribed on-device. Keyboard dictation follows your keyboard's privacy settings; signed-in transcripts may go to Gemini.</p>
+      <fieldset id="voice-memo-parse-mode">
+        <legend class="sr-only">Voice memo autofill</legend>
+        <div class="voice-memo-parse-options">
+          <label><input type="radio" name="voice-memo-parse-mode" value="faster" title="Fill the form on this device"><span>Faster</span></label>
+          <label><input type="radio" name="voice-memo-parse-mode" value="better" title="Send the transcript to Google Gemini to fill the form" checked><span>Better</span></label>
+        </div>
+      </fieldset>
       <button type="button" class="btn outline" id="voice-memo-countdown" aria-label="Start recording now" hidden>Get ready · <span id="voice-memo-countdown-seconds" aria-hidden="true">3</span></button>
       <p id="voice-memo-clock" hidden><span aria-hidden="true"></span><time id="voice-memo-elapsed">0:00</time> / <time id="voice-memo-limit"></time></p>
-      <ul id="voice-memo-fields" hidden>
-        <li>Name?</li>
-        <li>Progress?</li>
-        <li>Notes?</li>
-        <li>Location?</li>
-        <li>When?</li>
-        <li>Chat Length?</li>
-        <li>Church?</li>
-      </ul>
       <div id="voice-memo-dictation" hidden>
         <label for="voice-memo-transcript">Transcript</label>
         <textarea id="voice-memo-transcript" rows="4" inputmode="text" enterkeyhint="done" aria-describedby="voice-memo-status"></textarea>
@@ -1501,7 +1572,9 @@
   <script src="supabase.js"></script>
   <script src="release-history.js"></script>
   <script src="release-notes.js"></script>
-  <script src="app.js?v=83"></script>
+  <script src="weekly-goals.js"></script>
+  <script src="app.js?v=92"></script>
+  <script src="form-fields.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
