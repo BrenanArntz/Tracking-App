@@ -17,7 +17,7 @@
   <meta name="apple-mobile-web-app-title" content="GoWitness">
   <link rel="apple-touch-icon" href="icons/gowitness-x02-180.png" sizes="180x180">
   
-  <link rel="stylesheet" href="style.css?v=99">
+  <link rel="stylesheet" href="style.css?v=102">
 </head>
 <body>
   <svg hidden aria-hidden="true">
@@ -49,9 +49,8 @@
     <symbol id="nav-home-icon" viewBox="0 0 24 24">
       <path d="M4 11 12 4l8 7v9h-6v-6h-4v6H4z"/>
     </symbol>
-    <symbol id="nav-chat-icon" viewBox="0 0 24 24">
-      <path d="M5 5.5h14a2.5 2.5 0 0 1 2.5 2.5v7a2.5 2.5 0 0 1-2.5 2.5h-7l-5 3v-3H5A2.5 2.5 0 0 1 2.5 15V8A2.5 2.5 0 0 1 5 5.5Z"/>
-      <path d="M7 10h10M7 13h8"/>
+    <symbol id="chat-plus-icon" viewBox="0 0 24 24">
+      <path d="M7 18H5a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3h14a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-7l-5 4Z M9 10.5h6m-3-3v6"/>
     </symbol>
     <symbol id="nav-events-icon" viewBox="0 0 24 24">
       <rect x="3" y="5" width="18" height="16" rx="2"/>
@@ -187,8 +186,8 @@
         <button class="tab-btn nav-icon-only active" data-tab="tab-home" aria-label="Home" title="Home">
           <svg class="nav-icon" aria-hidden="true"><use href="#nav-home-icon"/></svg><span class="sr-only">Home</span>
         </button>
-        <button class="tab-btn nav-icon-only" data-tab="tab-tracker" aria-label="Chat" title="Chat">
-          <svg class="nav-icon" aria-hidden="true"><use href="#nav-chat-icon"/></svg><span class="sr-only">Chat</span>
+        <button class="tab-btn nav-icon-only" data-tab="tab-tracker" aria-label="Add a chat" title="Add a chat">
+          <svg class="nav-icon" aria-hidden="true"><use href="#chat-plus-icon"/></svg><span class="sr-only">Add a chat</span>
         </button>
         <button class="tab-btn nav-icon-only" data-tab="tab-calendar" aria-label="Events" title="Events">
           <svg class="nav-icon" aria-hidden="true"><use href="#nav-events-icon"/></svg><span class="sr-only">Events</span>
@@ -229,7 +228,12 @@
                 <span id="home-team-filter-label">Teams</span>
               </button>
             </div>
-            <button type="button" id="home-new-chat" class="btn primary home-new-chat">+ Chat</button>
+            <button type="button" id="home-new-chat" class="btn primary home-new-chat" aria-label="Add a chat">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#chat-plus-icon"/></svg>
+              Chat
+            </button>
+            <section id="weekly-goal" class="goal-ui" aria-label="Weekly goal" hidden></section>
+            <div id="streak-loading" class="home-loading-line" role="status" hidden>Loading streak</div>
             <section id="streak-banner" class="streak" aria-labelledby="streak-title" hidden>
               <span class="streak-icon" aria-hidden="true">🏆</span>
               <div>
@@ -238,7 +242,6 @@
               </div>
             </section>
             <p id="skip-day-balance" class="skip-day-balance" hidden><strong id="skip-day-count"></strong><span id="skip-day-label"></span></p>
-            <section id="weekly-goal" class="goal-ui" aria-label="Weekly goal" hidden></section>
             <p id="home-welcome-subtitle" class="home-welcome-subtitle">Welcome back</p>
           </section>
           <div id="home-dashboard-content"></div>
@@ -535,7 +538,10 @@
           </div>
 
           <details class="card team-achievements-card" id="team-achievements-card" open>
-            <summary><h3>Achievements</h3></summary>
+            <summary>
+              <h3>Achievements</h3>
+              <span class="witnesses-today-chevron" aria-hidden="true"></span>
+            </summary>
             <div id="team-achievements-list" class="achievement-feed"><p class="empty-state">Loading team achievements...</p></div>
             <div class="achievement-actions">
               <button type="button" class="btn-text small" id="more-achievements" aria-controls="team-achievements-list" hidden>View more achievements</button>
@@ -1484,7 +1490,10 @@
       <div id="calendar-day-chats"></div>
     </dialog>
     <dialog id="voice-memo" aria-labelledby="voice-memo-title">
-      <h2 id="voice-memo-title">Record your chat details</h2>
+      <div id="voice-processing-wave" hidden aria-hidden="true">
+        <i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+      </div>
+      <h2 id="voice-memo-title" tabindex="-1">Record your chat details</h2>
       <p id="voice-memo-status" role="status"></p>
       <fieldset id="voice-memo-parse-mode">
         <legend class="sr-only">Voice memo autofill</legend>
@@ -1585,8 +1594,8 @@
   <script src="supabase.js"></script>
   <script src="release-history.js"></script>
   <script src="release-notes.js"></script>
-  <script src="weekly-goals.js"></script>
-  <script src="app.js?v=96"></script>
+  <script src="weekly-goals.js?v=2"></script>
+  <script src="app.js?v=98"></script>
   <script src="form-fields.js?v=2"></script>
   <script>
     if ('serviceWorker' in navigator) {

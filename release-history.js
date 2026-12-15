@@ -11,6 +11,9 @@ const updateVersions = {
 
 // Record shipped changes newest first. A new release on the same day can supply its own version.
 const updateEntries = [
+  ["2026-12-15", "Look for the chat bubble with a plus on Home and in the bottom navigation to log a chat."],
+  ["2026-12-15", "Voice autofill recognizes spoken field labels and shows a waveform while filling in your chat."],
+  ["2026-12-15", "Home opens sooner while chat history and events load in the background."],
   ["2026-12-15", "New chats start fresh. Field labels move out of the way as details fill in."],
   ["2026-12-15", "Voice prompts are back. Recorded details replace matching entries and leave other fields alone."],
   ["2026-12-15", "Double-tapping no longer zooms the page on supported touchscreens. Pinch to zoom still works."],

@@ -37,3 +37,49 @@ test('invalid model fields do not replace valid form entries', () => {
   assert.equal(result.outcome, 0);
   assert.deepEqual(result.notes, []);
 });
+
+test('spoken location ends at Notes even without dictation punctuation', () => {
+  for (const cue of ['location Brighton dog walk notes', 'Location: Brighton dog walk. Notes:', 'Location, Brighton dog walk, notes']) {
+    const transcript = 'Name Tom ' + cue + ' we talked about faith';
+    const parsed = local(transcript);
+    assert.equal(parsed.person, 'Tom');
+    assert.equal(parsed.location, 'Brighton dog walk');
+    assert.deepEqual(parsed.notes, ['We talked about faith.']);
+    const ai = normalizeGeminiVoiceMemo({ person: 'Tom', notes: [cue + ' We talked about faith.'] }, durations, transcript);
+    assert.equal(ai.location, 'Brighton dog walk');
+    assert.deepEqual(ai.notes, ['We talked about faith.']);
+  }
+});
+
+test('a misplaced location can be a separate AI note', () => {
+  const transcript = 'location Brighton dog walk notes he took a leaflet';
+  const parsed = normalizeGeminiVoiceMemo({ notes: ['Location Brighton dog walk.', 'He took a leaflet.'] }, durations, transcript);
+  assert.equal(parsed.location, 'Brighton dog walk');
+  assert.deepEqual(parsed.notes, ['He took a leaflet.']);
+  assert.deepEqual(normalizeGeminiVoiceMemo({notes:['He shared his location.']}, durations, 'He shared his location.').notes, ['He shared his location.']);
+});
+
+test('all recording prompts work in sequence without punctuation, including partial AI responses', () => {
+  const transcript = 'Name Alex progress number seven notes very friendly location Brighton dog walk when yesterday at 3:32 pm chat length thirty minutes church First Baptist Church witnesses Sam and June';
+  for (const result of [local(transcript), normalizeGeminiVoiceMemo({notes:[transcript]}, durations, transcript, reference)]) {
+    assert.equal(result.person, 'Alex');
+    assert.equal(result.outcome, 7);
+    assert.equal(result.location, 'Brighton dog walk');
+    assert.equal(result.occurredAt, '2026-12-14T15:30');
+    assert.equal(result.duration, 'long');
+    assert.equal(result.church, 'First Baptist Church');
+    assert.deepEqual(result.witnessNames, ['Sam','June']);
+    assert.equal(result.notes.join(' ').toLowerCase().replace(/\.$/, ''), 'very friendly');
+  }
+});
+
+test('reordered labels and ordinary words inside notes', () => {
+  const transcript = 'location park name John date yesterday time 4 pm duration 30 minutes notes she goes to church every week and shared her location with me';
+  for (const result of [local(transcript), normalizeGeminiVoiceMemo({notes:[]}, durations, transcript, reference)]) {
+    assert.equal(result.person, 'John');
+    assert.equal(result.location, 'park');
+    assert.equal(result.occurredAt, '2026-12-14T16:00');
+    assert.equal(result.church, '');
+    assert.deepEqual(result.notes, ['She goes to church every week and shared her location with me.']);
+  }
+});

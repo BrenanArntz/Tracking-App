@@ -412,7 +412,7 @@ function showReleaseNotesIfNeeded() {
 document.getElementById('team-log-disclosure').addEventListener('toggle', event => {
   if (event.target.open) {
     // The initial disclosure toggle can run before session restoration finishes.
-    if (currentUser) renderLogs();
+    if (currentUser && document.getElementById('tab-chat-log').classList.contains('active')) renderLogs();
   } else {
     logRenderVersion++;
   }
@@ -461,9 +461,10 @@ function updateHomeTeamFilterLabel() {
     : selected.length === 1 ? '1 team' : `${selected.length} teams`;
 }
 
-function initializeDashboardTeamFilter() {
+function initializeDashboardTeamFilter({ initial = false } = {}) {
   const primaryTeam = currentUser?.primaryTeamName || currentUser?.groupName;
-  const available = loadLocalGroupsFromStorage()
+  // Restore the saved choice before scanning local history. Validate once the roster arrives.
+  const available = initial ? [] : loadLocalGroupsFromStorage()
     .map(group => group.name);
   dashboardAvailableTeams = [...new Set([...available, primaryTeam].filter(name => name && name !== 'System'))]
     .sort((first, second) => first.localeCompare(second));
@@ -475,7 +476,7 @@ function initializeDashboardTeamFilter() {
     if (saved !== null) {
       const parsed = JSON.parse(saved);
       if (Array.isArray(parsed)) {
-        const availableSelection = [...new Set(parsed.filter(name => dashboardAvailableTeams.includes(name)))];
+        const availableSelection = [...new Set(parsed.filter(name => initial ? typeof name === "string" && name : dashboardAvailableTeams.includes(name)))];
         if (parsed.length === 0 || availableSelection.length) savedSelection = availableSelection;
       }
     }
@@ -669,6 +670,7 @@ function getStoredArray(key) {
 }
 
 async function loadTeamDataFromSupabase() {
+  const viewer = currentUser;
   const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
   if (!supabase) {
     return getStoredArray('evangelism_team').map(member => ({
@@ -696,6 +698,7 @@ async function loadTeamDataFromSupabase() {
       groupName: user.groups && user.groups.name ? user.groups.name : 'System'
     }));
 
+    if (viewer !== currentUser) return [];
     localStorage.setItem('evangelism_team', JSON.stringify(mapped));
     return mapped;
   } catch (error) {
@@ -802,11 +805,13 @@ async function loadChatLogsFromSupabase() {
       return getStoredArray('evangelism_logs');
     }
 
+    const authors = teamNamesById();
+    authors.set(user.authUserId, user.name);
     const mapped = data.filter(log => !deletedChatIds.has(String(log.id))).map(log => ({
       id: log.id,
       groupId: log.group_id || '',
       authorId: log.author_id,
-      authorName: getChatAuthorName({ authorId: log.author_id }) || log.author_name || '',
+      authorName: authors.get(log.author_id) || log.author_name || '',
       groupName: log.group_name || log.groups?.name || getEffectiveGroupName(),
       name: log.person_name,
       date: log.log_date,
@@ -1426,6 +1431,11 @@ function getChatAuthorName(log) {
   return author ? author.name : (log && log.authorName) || '';
 }
 
+function teamNamesById() {
+  return new Map(getStoredArray('evangelism_team').filter(member => member.authUserId)
+    .map(member => [String(member.authUserId), member.name]));
+}
+
 function getEvangelistName(participantIdOrName) {
   const participant = String(participantIdOrName || '');
   const member = getStoredArray('evangelism_team').find(teamMember => (
@@ -1864,28 +1874,8 @@ async function setEffectiveGroupTimezone(timezone) {
 async function setActiveGroupContext(groupName) {
   if (!groupName || !currentUser || currentUser.role !== 'super_admin') return;
   activeGroupName = groupName;
-  initializeDashboardTeamFilter();
   localStorage.setItem('evangelism_active_group', groupName);
-  groupBadge.textContent = `${groupName} (Admin View)`;
-  document.getElementById('rename-team-card').style.display = 'block';
-  document.getElementById('team-name').value = groupName;
-  const timezone = await getEffectiveGroupTimezone();
-  populateTimezoneSelect('team-timezone', timezone);
-  document.getElementById('team-timezone').disabled = false;
-  await refreshChatDateDefault(true);
-  switchTab('tab-home');
-  renderEvangelistCheckboxes();
-  await renderWitnessesToday();
-  await renderWitnessesToday('yesterday');
-  void renderChatCalendar();
-  void renderTeamAchievements();
-  await renderLogs();
-  await renderCalendar();
-  const pendingRsvpsSynced = await syncPendingEventRsvps();
-  if (pendingRsvpsSynced) await renderCalendar();
-  await renderResources();
-  await renderTeam();
-  renderSuperAdminPanel();
+  await showDashboard();
 }
 
 // --- DOM ELEMENTS ---
@@ -2017,7 +2007,14 @@ function showVoiceMemoState(title, message = '', action = 'Cancel') {
   document.getElementById('voice-memo-title').textContent = title;
   voiceMemoStatus.textContent = message;
   cancelVoiceMemo.textContent = action;
-  voiceMemoParseMode.disabled = voiceSession?.phase === 'processing';
+  const processing = voiceSession?.phase === 'processing';
+  voiceMemo.toggleAttribute('data-processing', processing);
+  document.getElementById('voice-processing-wave').hidden = !processing;
+  voiceMemoParseMode.disabled = processing;
+  voiceMemoParseMode.hidden = processing;
+  cancelVoiceMemo.hidden = processing;
+  voiceMemo.querySelector('.voice-memo-actions').hidden = processing;
+  if (processing) document.getElementById('voice-memo-title').focus({ preventScroll: true });
   stopRecordingMeter(voiceSession);
   document.getElementById('voice-memo-fields').hidden = !['dictation', 'countdown', 'recording'].includes(voiceSession?.phase);
   voiceMemoClock.hidden = true;
@@ -2203,26 +2200,33 @@ async function completeVoiceTranscript(session, text) {
     failVoiceMemo(session, 'Voice transcription failed', 'The browser returned no words. Wait for the recording timer before speaking.');
     return;
   }
+  session.phase = 'processing';
+  const active = () => voiceSessionActive(session) && session.phase === 'processing';
+  session.timeout = setTimeout(() => {
+    if (active()) failVoiceMemo(session, 'Processing took too long', 'Try the keyboard mic or fill in your chat manually.');
+  }, 30_000);
   try {
     const { extractVoiceMemo, normalizeGeminiVoiceMemo } = await import('./voice-memo-fields.mjs');
-    if (!voiceSessionActive(session)) return;
+    if (!active()) return;
     const now = new Date();
     const timezone = await getEffectiveGroupTimezone();
-    if (!voiceSessionActive(session)) return;
+    if (!active()) return;
     const { year, month, day, hour, minute } = getTimezoneDateParts(now, timezone);
     const time = `${hour}:${String(Math.floor(Number(minute) / 15) * 15).padStart(2, '0')}`;
     const timestamp = `${year}-${month}-${day}T${time}`;
     const referenceLocal = `${year}-${month}-${day}T${hour}:${minute}`;
     const fields = session.parseMode === 'better' ? await requestVoiceMemoFields(session, text, referenceLocal) : null;
-    if (!voiceSessionActive(session)) return;
-    const parsed = normalizeGeminiVoiceMemo(fields, chatLengthOptions, text);
+    if (!active()) return;
+    const parsed = normalizeGeminiVoiceMemo(fields, chatLengthOptions, text, referenceLocal);
     const result = hasVoiceMemoDetails(parsed) ? parsed : extractVoiceMemo(text, timestamp, chatLengthOptions, new Date(referenceLocal));
     if (!hasVoiceMemoDetails(result)) {
       failVoiceMemo(session, 'Voice transcription failed', 'Speech was recognized, but it did not match a chat detail. Try “I spoke with Dave for thirty minutes.”');
       return;
     }
+    clearTimeout(session.timeout);
     applyVoiceMemo(result);
   } catch (error) {
+    if (!active()) return;
     console.warn('Unable to fill voice memo fields:', error);
     failVoiceMemo(session);
   }
@@ -2234,7 +2238,6 @@ function finishVoiceRecording(session) {
   clearInterval(session.clock);
   clearTimeout(session.timeout);
   showVoiceMemoState('Filling in your chat…');
-  cancelVoiceMemo.focus();
   if (session.localRecording) {
     session.timeout = setTimeout(() => failVoiceMemo(session), 180_000);
     session.localRecording.transcribe().then(
@@ -2447,7 +2450,6 @@ fillChatFromTranscript.addEventListener('click', () => {
   }
   session.phase = 'processing';
   showVoiceMemoState('Filling in your chat…');
-  cancelVoiceMemo.focus();
   void completeVoiceTranscript(session, transcript);
 });
 document.getElementById('record-chat-audio').addEventListener('click', openVoiceMemo);
@@ -2625,11 +2627,10 @@ loginForm.addEventListener('submit', async (e) => {
       createdAt: userRecord.created_at,
       groupId: userRecord.group_id,
       groupName: userRecord.groups ? userRecord.groups.name : null,
-      profile: await loadOwnProfileDetails(userRecord.auth_user_id)
+      profile: null
     };
 
-    if (currentUser.role === 'super_admin') {
-      // Load all director groups for super admin
+    if (currentUser.role === 'super_admin' && !currentUser.groupName) {
       const { data: directorUsers } = await supabase
         .from('users')
         .select('group_id, groups!group_id(name)')
@@ -2721,10 +2722,10 @@ async function restoreSavedSession() {
       createdAt: userRecord.created_at,
       groupId: userRecord.group_id,
       groupName: userRecord.groups ? userRecord.groups.name : null,
-      profile: await loadOwnProfileDetails(userRecord.auth_user_id)
+      profile: null
     };
 
-    if (currentUser.role === 'super_admin') {
+    if (currentUser.role === 'super_admin' && !currentUser.groupName) {
       const { data: directorUsers } = await supabase
         .from('users')
         .select('group_id, groups!group_id(name)')
@@ -2749,26 +2750,96 @@ restoreSavedSession().finally(() => {
   if (!dashboardScreen.classList.contains('active')) authScreen.classList.add('active');
 });
 
+// Yield between lower Home sections so taps and paint take priority on slower phones.
+function dashboardIdle() {
+  return new Promise(resolve => {
+    if (window.requestIdleCallback) window.requestIdleCallback(resolve, { timeout: 350 });
+    else setTimeout(resolve, 32);
+  });
+}
+
+function loadingLine(label) {
+  const line = document.createElement('span');
+  line.className = 'home-loading-line';
+  line.setAttribute('role', 'status');
+  line.textContent = label;
+  return line;
+}
+
+function prepareHome(user) {
+  dashboardChatExtra = 0;
+  dashboardChatSourceLogs = [];
+  for (const id of ['dashboard-earlier-chat-list', 'recent-chat-totals', 'home-team-totals', 'chat-calendar-days']) {
+    document.getElementById(id).replaceChildren();
+  }
+  document.getElementById('dashboard-today-chat-count').textContent = '';
+  document.getElementById('dashboard-chat-more').hidden = true;
+  document.getElementById('more-achievements').hidden = true;
+  document.getElementById('team-achievements-list').replaceChildren(loadingLine('Loading achievements'));
+  document.getElementById('dashboard-today-chat-list').replaceChildren(loadingLine('Loading chats'));
+  document.getElementById('chat-calendar-month').textContent = 'Loading…';
+  const goal = document.getElementById('weekly-goal');
+  goal.replaceChildren(loadingLine('Loading weekly goal'));
+  goal.hidden = false;
+  // Reuse only this account's same-day streak summary, never another person's chats.
+  homeStreakHistory = null;
+  try {
+    const cached = JSON.parse(sessionStorage.getItem('gowitness-streak'));
+    if (cached?.id === user.authUserId && cached.day === formatDateForTimezone(new Date(), getBrowserTimezone())) {
+      homeStreakHistory = { user, cached };
+    }
+  } catch { /* Storage can be unavailable in private browsing. */ }
+  document.getElementById('streak-loading').hidden = Boolean(homeStreakHistory);
+}
+
+async function loadHomeSections(user, teamRequest) {
+  const request = ++homeStreakRequest;
+  const active = () => currentUser === user && request === homeStreakRequest;
+  const logs = await loadChatLogsFromSupabase();
+  if (!active()) return;
+  updateHomeHistory(user, logs);
+  weeklyGoals.refreshLocal();
+  autofillChatLocation();
+  if (document.getElementById('tab-account').classList.contains('active')) renderAccountTab();
+  if (document.getElementById('tab-stats').classList.contains('active')) void renderTeamStats(logs);
+
+  await dashboardIdle();
+  if (!active()) return;
+  renderDashboardTodaysChats(logs);
+  void renderTeamAchievements(logs, teamRequest);
+  await dashboardIdle();
+  if (!active()) return;
+  renderChatCalendar(logs);
+  await dashboardIdle();
+  if (active()) renderDashboardRecentTotals(logs);
+}
+
+async function refreshHomeEvents(user, timezone) {
+  const group = getEffectiveGroupName();
+  await renderCalendar({ background: true, timezone });
+  if (currentUser !== user || group !== getEffectiveGroupName()) return;
+  if (await syncPendingEventRsvps() && currentUser === user && group === getEffectiveGroupName()) {
+    await renderCalendar({ background: true, timezone });
+  }
+}
+
 async function showDashboard() {
   if (!currentUser) {
     return;
   }
 
-  renderHomeStreak();
+  const signedInUser = currentUser;
   restoreAppearance(currentUser.authUserId);
+  prepareHome(signedInUser);
+  initializeDashboardTeamFilter({ initial: true });
+  document.getElementById('home-welcome-subtitle').textContent = `Welcome back, ${currentUser.name}`;
   document.getElementById('session-loading')?.remove();
   authScreen.classList.remove('active');
   dashboardScreen.classList.add('active');
   switchTab('tab-home');
 
   const effectiveGroup = getEffectiveGroupName();
-  const signedInUser = currentUser;
-  const team = await loadTeamDataFromSupabase();
-  if (currentUser !== signedInUser) return;
-  initializeDashboardTeamFilter();
-
   userDisplayName.textContent = currentUser.name;
-  document.getElementById('home-welcome-subtitle').textContent = `Welcome back, ${currentUser.name}`;
   roleBadge.textContent = currentUser.role.replace('_', ' ');
   groupBadge.textContent = currentUser.role === 'super_admin'
     ? `${effectiveGroup || 'System'} (Admin View)`
@@ -2778,13 +2849,17 @@ async function showDashboard() {
   const isDirector = currentUser.role === 'director';
   const isAdmin = currentUser.role === 'admin';
   const isLeader = isSuper || isDirector || isAdmin;
-  const isDirectorView = isSuper && getStoredArray('evangelism_team').some(member => (
-    member.role === 'director' && member.groupName === activeGroupName
-  ));
-  const canRenameTeam = isSuper || isDirector || isDirectorView;
+  const canRenameTeam = isSuper || isDirector;
   const canChangeTimezone = isSuper || isDirector;
-  const groupTimezone = await getEffectiveGroupTimezone();
-  if (currentUser !== signedInUser) return;
+
+  // No secondary tab or slow event request blocks Home.
+  const teamRequest = loadTeamDataFromSupabase();
+  void loadHomeSections(signedInUser, teamRequest).catch(error => console.warn('Home history unavailable:', error));
+  void renderWitnessesToday();
+  void renderWitnessesToday('yesterday');
+  refreshEventCardUrgency();
+  const timezoneRequest = getEffectiveGroupTimezone();
+  void refreshHomeEvents(signedInUser, timezoneRequest).catch(error => console.warn('Event refresh failed:', error));
 
   // Nav Visibility
   navTeamTab.style.display = 'inline-block';
@@ -2796,33 +2871,41 @@ async function showDashboard() {
   document.getElementById('rename-team-card').style.display = canRenameTeam ? 'block' : 'none';
   if (canRenameTeam) {
     document.getElementById('team-name').value = getEffectiveGroupName() || '';
-    populateTimezoneSelect('team-timezone', groupTimezone);
+    void timezoneRequest.then(timezone => {
+      if (currentUser === signedInUser && effectiveGroup === getEffectiveGroupName()) {
+        populateTimezoneSelect('team-timezone', timezone);
+      }
+    }).catch(error => console.warn('Team timezone unavailable:', error));
   }
   document.getElementById('team-timezone').disabled = !canChangeTimezone;
-  renderAccountTab();
   populateTimezoneSelect('new-group-timezone', getBrowserTimezone());
   const memberRoleSelect = document.getElementById('member-role');
   memberRoleSelect.disabled = isAdmin;
   memberRoleSelect.closest('.form-group').style.display = isAdmin ? 'none' : 'flex';
   if (isAdmin) memberRoleSelect.value = 'member';
 
+  showReleaseNotesIfNeeded();
+  await teamRequest;
+  if (currentUser !== signedInUser || getEffectiveGroupName() !== effectiveGroup) return;
+  const selection = JSON.stringify(dashboardSelectedTeams);
+  initializeDashboardTeamFilter();
+  if (selection !== JSON.stringify(dashboardSelectedTeams)) {
+    void renderWitnessesToday();
+    void renderWitnessesToday('yesterday');
+    if (homeStreakHistory?.dates) {
+      const logs = getStoredArray('evangelism_logs');
+      renderDashboardTodaysChats(logs);
+      renderDashboardRecentTotals(logs);
+      renderChatCalendar(logs);
+    }
+  }
+  if (document.getElementById('tab-account').classList.contains('active')) renderAccountTab();
   // A new chat initializes when opened, even if dashboard data is still loading.
   if (document.getElementById('tab-tracker').classList.contains('active')) {
     const selected = Array.from(newChatForm.querySelectorAll('#evangelists-checkbox-group input:checked'), input => input.value);
     renderEvangelistCheckboxes(undefined, selected);
   }
-  await renderLogs();
-  await renderCalendar();
-  const pendingRsvpsSynced = await syncPendingEventRsvps();
-  if (pendingRsvpsSynced) await renderCalendar();
-  await renderResources();
-  await renderTeam(null, team);
-  await renderWitnessesToday();
-  await renderWitnessesToday('yesterday');
-  void renderChatCalendar();
-  void renderTeamAchievements();
-  if (isSuper) await renderSuperAdminPanel();
-  showReleaseNotesIfNeeded();
+
 }
 
 // --- TAB SWITCHING ---
@@ -2929,8 +3012,12 @@ function switchTab(tabId) {
   else showChurchSuggestions(false);
   if (tabId === 'tab-home') renderHomeStreak();
   if (tabId === 'tab-home') void weeklyGoals.refresh();
-  if (tabId === 'tab-account') renderAccountTab();
-  if (tabId === 'tab-admin') renderOwnerOperations();
+  if (tabId === 'tab-account') void openAccountTab();
+  if (tabId === 'tab-stats') void renderTeamStats();
+  if (tabId === 'tab-admin') {
+    renderOwnerOperations();
+    void renderSuperAdminPanel();
+  }
   if (tabId === 'tab-calendar' && currentUser) void renderCalendar();
 }
 
@@ -3183,6 +3270,26 @@ function renderAccountReminderOffsets() {
     });
     return button;
   }));
+}
+
+async function openAccountTab() {
+  const user = currentUser;
+  if (!user) return;
+  renderAccountTab();
+  const edit = document.getElementById('edit-profile');
+  edit.disabled = !user.profile;
+  if (user.profile) return;
+  user.profileRequest ??= loadOwnProfileDetails(user.authUserId);
+  try {
+    const profile = await user.profileRequest;
+    if (user !== currentUser || user.profile) return;
+    user.profile = profile;
+    edit.disabled = false;
+    renderAccountTab();
+  } catch (error) {
+    delete user.profileRequest;
+    console.warn('Profile details unavailable:', error);
+  }
 }
 
 function renderAccountTab() {
@@ -4103,7 +4210,7 @@ document.addEventListener('visibilitychange', () => {
   void weeklyGoals.refresh();
   void refreshChatDateDefault().then(autofillChatLocation);
   if (document.getElementById('tab-calendar').classList.contains('active')) {
-    void syncPendingEventRsvps().then(renderCalendar);
+    void syncPendingEventRsvps().then(() => renderCalendar());
   }
 });
 
@@ -4328,6 +4435,7 @@ function renderDashboardTodaysChats(logs) {
   if (!list || !count || !earlierList || !moreButton || !currentUser) return;
   dashboardChatSourceLogs = Array.isArray(logs) ? logs : [];
 
+  const names = teamNamesById();
   const userIds = new Set([currentUser.authUserId].filter(Boolean).map(value => String(value).trim().toLowerCase()));
   const userNames = new Set([currentUser.name, currentUser.fullName]
     .filter(Boolean).map(value => String(value).trim().toLowerCase()));
@@ -4342,7 +4450,7 @@ function renderDashboardTodaysChats(logs) {
       || userNames.has(String(log.authorName || '').trim().toLowerCase());
     const listedAsWitness = (log.evangelists || []).some(participant => {
       const value = String(participant || '').trim().toLowerCase();
-      return userIds.has(value) || userNames.has(getEvangelistName(participant).trim().toLowerCase());
+      return userIds.has(value) || userNames.has((names.get(String(participant)) || String(participant || '')).trim().toLowerCase());
     });
     if (!submittedByUser && !listedAsWitness) return;
 
@@ -4423,6 +4531,7 @@ function renderDashboardRecentTotals(logs) {
     return formatDateForTimezone(date, getBrowserTimezone());
   };
   const windows = [14, 60].map(days => ({ days, firstDay: dateFromOffset(1 - days) }));
+  const names = teamNamesById();
   const userIds = new Set([currentUser.authUserId].filter(Boolean).map(value => String(value).trim().toLowerCase()));
   const userNames = new Set([currentUser.name, currentUser.fullName, currentUser.email]
     .filter(Boolean).map(value => String(value).trim().toLowerCase()));
@@ -4431,7 +4540,7 @@ function renderDashboardRecentTotals(logs) {
   const belongsToUser = log => userIds.has(String(log.authorId || '').trim().toLowerCase())
     || userNames.has(String(log.authorName || '').trim().toLowerCase())
     || (log.evangelists || []).some(participant => userIds.has(String(participant || '').trim().toLowerCase())
-      || userNames.has(getEvangelistName(participant).trim().toLowerCase()));
+      || userNames.has((names.get(String(participant)) || String(participant || '')).trim().toLowerCase()));
   const durationMinutes = new Map([
     ['under-10m', 10], ['10-20m', 20], ['about-30m', 30], ['about-45m', 45],
     ['about-1h', 60], ['about-1-5h', 90], ['90m-plus', 90]
@@ -4529,6 +4638,12 @@ let homeStreakHistory = null;
 let homeStreakRequest = 0;
 let homeStreakMidnight;
 
+function updateHomeHistory(user, logs) {
+  homeStreakHistory = { user, dates: witnessingDatesFor(logs, user) };
+  document.getElementById('streak-loading').hidden = true;
+  renderHomeStreak();
+}
+
 function renderHomeStreak() {
   clearTimeout(homeStreakMidnight);
   const banner = document.getElementById('streak-banner');
@@ -4541,7 +4656,12 @@ function renderHomeStreak() {
   }
   const now = new Date();
   const today = formatDateForTimezone(now, getBrowserTimezone());
-  const { streak, skipDays } = witnessingStreak(homeStreakHistory.dates, today);
+  const { streak, skipDays } = homeStreakHistory.cached || witnessingStreak(homeStreakHistory.dates, today);
+  if (!homeStreakHistory.cached) {
+    try {
+      sessionStorage.setItem('gowitness-streak', JSON.stringify({ id: currentUser.authUserId, day: today, streak, skipDays }));
+    } catch { /* The live result still works without storage. */ }
+  }
   banner.hidden = streak === 0;
   document.getElementById('streak-value').textContent = `${streak} ${streak === 1 ? 'day' : 'days'}`;
   document.getElementById('skip-day-count').textContent = String(skipDays);
@@ -4568,8 +4688,10 @@ async function renderLogs(useCachedLogs = false) {
   if (currentUser !== user) return;
   if (streakRequest === homeStreakRequest) {
     void weeklyGoals.refresh();
-    homeStreakHistory = { user, dates: witnessingDatesFor(logs, user) };
-    renderHomeStreak();
+    updateHomeHistory(user, logs);
+    if (document.querySelector('#team-achievements-list .home-loading-line')) {
+      void renderTeamAchievements(logs);
+    }
   }
   if (renderVersion === logRenderVersion) {
     autofillChatLocation();
@@ -4581,7 +4703,9 @@ async function renderLogs(useCachedLogs = false) {
   }
   renderDashboardTodaysChats(logs);
   renderDashboardRecentTotals(logs);
-  if (renderVersion !== logRenderVersion || !teamLogDisclosure.open) return;
+  if (document.getElementById('tab-stats').classList.contains('active')) void renderTeamStats(logs);
+  if (renderVersion !== logRenderVersion || !teamLogDisclosure.open
+    || !document.getElementById('tab-chat-log').classList.contains('active')) return;
 
   logList.innerHTML = '';
   if (loadMoreContainer) loadMoreContainer.innerHTML = '';
@@ -4601,7 +4725,7 @@ async function renderLogs(useCachedLogs = false) {
   });
 
   updateLogFilterOptions(relevantLogs);
-  if (!useCachedLogs) await renderTeamStats(logs);
+
 
   const searchTerm = logViewState.search.trim().toLowerCase();
   const filteredLogs = relevantLogs
@@ -6200,7 +6324,7 @@ function updateEventCardRsvp(card, event, team) {
   renderEventAttendees(card.querySelector('.rsvp-attendees'), attendees, event);
 }
 
-async function renderCalendar() {
+async function renderCalendar({ background = false, timezone } = {}) {
   if (!ensureUserSession()) return;
 
   const version = ++eventCalendarRefreshVersion;
@@ -6209,7 +6333,7 @@ async function renderCalendar() {
   const rsvpRevision = eventRsvpRevision;
   const isCurrent = () => version === eventCalendarRefreshVersion
     && userId === currentUser?.authUserId && group === getEffectiveGroupName() && rsvpRevision === eventRsvpRevision;
-  const groupTimezone = await getEffectiveGroupTimezone();
+  const groupTimezone = await (timezone ?? getEffectiveGroupTimezone());
   if (!isCurrent()) return;
   if (eventCalendarTimezone?.group !== group || eventCalendarTimezone?.timezone !== groupTimezone) {
     eventCalendarDate = formatDateForTimezone(new Date(), groupTimezone);
@@ -6219,7 +6343,11 @@ async function renderCalendar() {
   eventCalendarTimezone = { group, timezone: groupTimezone };
   const savedEvents = await loadEventsFromSupabase(groupTimezone, isCurrent);
   if (isCurrent()) {
-    renderEventCalendar(savedEvents, groupTimezone);
+    if (background && !document.getElementById('tab-calendar').classList.contains('active')) {
+      refreshEventCardUrgency();
+    } else {
+      renderEventCalendar(savedEvents, groupTimezone);
+    }
     autofillChatLocation();
     if (document.getElementById('owner-canceled-events').open) renderCanceledEvents();
   }
@@ -7708,7 +7836,6 @@ async function renderTeam(logs = null, teamData = null) {
   if (!ensureUserSession()) return;
 
   const team = teamData || await loadTeamDataFromSupabase();
-  await renderTeamStats(logs);
   await renderTeamPhotos();
   const teamList = document.getElementById('team-list');
   const loginStatusWarning = document.getElementById('team-login-status-warning');
@@ -8402,8 +8529,10 @@ async function renderWitnessesToday(period = 'today', { preserveActivity = false
   witnessRenderVersions.set(period, renderVersion);
   if (!preserveActivity) {
     if (teamTotal) teamTotal.textContent = '';
-    summaryCount.textContent = '(Loading...)';
-    list.innerHTML = '<li class="empty-state">Loading recent activity...</li>';
+    summaryCount.textContent = '(…)';
+    const row = document.createElement('li');
+    row.append(loadingLine('Loading recent activity'));
+    list.replaceChildren(row);
   }
 
   try {
@@ -9066,13 +9195,14 @@ function renderAchievementCard(achievement, members, reactionViews) {
   return card;
 }
 
-async function renderTeamAchievements(cachedLogs) {
+async function renderTeamAchievements(cachedLogs, cachedMembers) {
   const list = document.getElementById('team-achievements-list');
   if (!list) return;
   const renderVersion = ++achievementRenderVersion;
   const user = currentUser;
   try {
-    const [logs, members] = await Promise.all([cachedLogs ?? loadChatLogsFromSupabase(), loadTeamDataFromSupabase()]);
+    const [logs, members] = await Promise.all([cachedLogs ?? loadChatLogsFromSupabase(), cachedMembers ?? loadTeamDataFromSupabase()]);
+    if (renderVersion !== achievementRenderVersion || currentUser !== user) return;
     const achievements = buildDashboardAchievements(logs, members);
     const reactionRevision = achievementReactionRevision;
     const reactions = await loadAchievementReactions(achievements);

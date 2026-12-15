@@ -242,7 +242,7 @@ const weeklyGoals = (() => {
       <button class="goal-pill" data-goal="${goal ? 'view' : 'edit'}">${goal ? 'View goal' : 'Set goal'}</button></div>
       ${period()}${goal ? personal() : '<p>Choose a weekly target for chats or minutes.</p>'}</div>${team}`;
     home.hidden = false;
-    if (rendered === markup) return;
+    if (rendered === markup && !home.querySelector('.home-loading-line')) return;
     const focus = home.contains(document.activeElement) && document.activeElement.dataset.goal;
     rendered = markup;
     home.innerHTML = markup;
@@ -381,5 +381,12 @@ const weeklyGoals = (() => {
   home.addEventListener('click',handleClick);
   dialog.addEventListener('click',handleClick);
   dialog.addEventListener('cancel',event => { if (dialog.dataset.busy) event.preventDefault(); });
-  return {refresh, clear};
+  // The offline preview counts stored chats, which can arrive after the first read.
+  function refreshLocal() {
+    const user = currentUser;
+    return queue.then(() => {
+      if (currentUser === user && snapshot?.local) return refresh();
+    });
+  }
+  return {refresh, refreshLocal, clear};
 })();

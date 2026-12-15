@@ -85,7 +85,7 @@ function voiceDurationOption(minutes, durationOptions) {
   )[0];
 }
 
-export function normalizeGeminiVoiceMemo(fields, durationOptions, transcript = '') {
+export function normalizeGeminiVoiceMemo(fields, durationOptions, transcript = '', reference = localDateTime()) {
   if (!fields || typeof fields !== 'object' || Array.isArray(fields)) return null;
 
   const text = (value, field) => typeof value === 'string' ? voiceText(value, field) : '';
@@ -100,17 +100,50 @@ export function normalizeGeminiVoiceMemo(fields, durationOptions, transcript = '
   const durationMinutes = fields.durationMinutes >= 1 && fields.durationMinutes <= 1440 ? fields.durationMinutes : undefined;
   const modelOutcome = Number.isInteger(fields.outcome) && fields.outcome >= 0 && fields.outcome <= 8 ? fields.outcome : undefined;
 
+  // Recover only fields explicitly announced by the speaker. Leave free-form
+  // interpretation to the model and retain valid model values.
+  const labeled = separateSpokenFieldLabels(transcript);
+  const labels = new Set([...labeled.matchAll(new RegExp('\\b(' + spokenFieldLabels + '):', 'gi'))]
+    .map(match => match[1].toLowerCase()));
+  const has = (...keys) => keys.some(key => labels.has(key));
+  const local = labels.size ? extractVoiceMemo(transcript, reference, durationOptions) : {};
+  const [spokenDate, spokenTime] = (local.occurredAt || '').split('T');
+  const day = date || (has('date', 'when') && spokenDate) || '';
+  const clockTime = time || (has('time', 'when') && spokenTime) || '';
+  const witnesses = Array.isArray(fields.witnessNames) ? fields.witnessNames.slice(0, 20).map(name => text(name, 'person')).filter(Boolean) : [];
+  let notes = Array.isArray(fields.notes) ? fields.notes.slice(0, 15).map(note => text(note, 'notes')).filter(Boolean) : [];
+  if (labels.size) {
+    // Strip only label/value pairs actually present in the transcript, keeping
+    // any separate observations the model returned in the same note.
+    const segments = labeled.split(new RegExp('\\b(' + spokenFieldLabels + '):\\s*', 'gi'));
+    for (let i = 1; i < segments.length; i += 2) {
+      const key = segments[i].toLowerCase();
+      if (/^notes?$/.test(key)) continue;
+      const value = text(segments[i+1].split(/[.!?;]/)[0], 'notes');
+      if (!value) continue;
+      const alias = key === 'duration' ? '(?:duration|(?:chat|conversation) (?:length|duration))'
+        : /^witness/.test(key) ? '(?:additional )?witness(?:es|ers?)?' : key;
+      const pattern = new RegExp('\\b' + alias + '\\s+(?:(?:is|was|were)\\s+)?'
+        + value.replace(/[.-]/g, '\\$&').replace(/\s+/g, '\\s+') + '(?=[\\s.]|$)[.\\s]*', 'iu');
+      notes = notes.map(note => note.replace(pattern, '').trim()).filter(Boolean);
+    }
+    if (has('notes','note')) {
+      notes = notes.map(note => note.replace(/^notes?\b[.\s]*/i, '')).filter(Boolean);
+      if (!notes.length) notes = local.notes;
+    }
+  }
+
   return {
-    person: text(fields.person, 'person'),
-    location: text(fields.location, 'location'),
-    church: text(fields.church),
-    duration: voiceDurationOption(durationMinutes, durationOptions),
-    occurredAt: date || time ? date + 'T' + time : undefined,
-    outcome: readNumberedVoiceProgress(transcript).outcome ?? modelOutcome,
+    person: text(fields.person, 'person') || (has('name','names') ? local.person : ''),
+    location: text(fields.location, 'location') || (has('location') ? local.location : ''),
+    church: text(fields.church) || (has('church') ? local.church : ''),
+    duration: voiceDurationOption(durationMinutes, durationOptions) ?? (has('duration') ? local.duration : undefined),
+    occurredAt: day || clockTime ? day + 'T' + clockTime : undefined,
+    outcome: readNumberedVoiceProgress(transcript).outcome ?? modelOutcome ?? (has('progress') ? local.outcome : undefined),
     hearers,
     professions,
-    witnessNames: Array.isArray(fields.witnessNames) ? fields.witnessNames.slice(0, 20).map(name => text(name, 'person')).filter(Boolean) : [],
-    notes: Array.isArray(fields.notes) ? fields.notes.slice(0, 15).map(note => text(note, 'notes')).filter(Boolean) : []
+    witnessNames: witnesses.length || !has('witnesser','witnessers') ? witnesses : local.witnessNames,
+    notes
   };
 }
 
@@ -377,12 +410,16 @@ function voiceMemoNotes(text, fields, progressMatches) {
   return [...notes.values()];
 }
 
+// Recognize the recorder prompts even when speech recognition omits pauses.
 function separateSpokenFieldLabels(text) {
+  text = text.replace(/\b(?:chat|conversation)\s+(?:length|duration)\b/gi, 'duration')
+    .replace(/\b(?:additional\s+)?witness(?:es)?\b(?!\s+(?:to|with|for|at|of)\b)/gi, 'witnessers');
+  let previous = '';
   const introduced = new RegExp('\\b(?:and|also)\\s+(' + spokenFieldLabels + ')\\s+(?:is|was)\\s+', 'gi');
-  const labeled = new RegExp('(^|[,.;!?]\\s*|\\s+)(?<label>' + spokenFieldLabels
+  const labeled = new RegExp('(^|[,.;!?]\\s*|(?<=\\s))(?<label>' + spokenFieldLabels
     + ')\\b(?<separator>\\s*[:,?]\\s*|\\s+(?:(?:is|was)\\s+)?)(?=\\S)', 'gi');
   return text.replace(introduced, '. $1: ').replace(labeled, (match, leading, label, separator, offset, source) => {
-    const boundary = !leading || /[,.;!?]/.test(leading);
+    const boundary = offset === 0 || /[,.;!?]/.test(leading);
     const explicit = /[:,?]/.test(separator);
     const following = source.slice(offset + match.length);
     const churchCue = /^church$/i.test(label) && ((/^\p{Lu}/u.test(following) && !new RegExp('^(?:' + spokenFieldLabels + ')\\b', 'i').test(following))
@@ -390,7 +427,17 @@ function separateSpokenFieldLabels(text) {
     const correction = /\b(?:actually|correction|i mean)\s*[:,]?\s*$/i.test(source.slice(0, offset));
     const clockCue = /^(?:time|when)$/i.test(label) &&
       /^(?:\d|today\b|yesterday\b|just now\b|this (?:morning|afternoon|evening)\b)/i.test(source.slice(offset + match.length));
-    if (!boundary && !explicit && !clockCue && !churchCue && !correction && !/^(?:location|duration|progress)$/i.test(label)) return match;
+    const key = label.toLowerCase();
+    const before = source.slice(0, offset);
+    const prompt = /^(?:names?|notes?|witnessers?|church|date)$/.test(key);
+    const prose = /\b(?:a|an|the|his|her|their|my|our|your|this|that|at|to|in|about|from|attend|attends|take|taking|took|read|shared)\s*$/i.test(before);
+    const nextLabel = new RegExp('^(?:' + spokenFieldLabels + ')\\b', 'i').test(following);
+    if (!explicit && !boundary && !correction) {
+      if (prose && !clockCue) return match;
+      if (key === 'church' && (nextLabel || previous === 'church' || /^(?:and|but|was|is|on|with|every|today|this|again|regularly)\b/i.test(following))) return match;
+      if (!clockCue && !churchCue && !(prompt && previous) && !/^(?:location|duration|progress|witnessers?)$/.test(key)) return match;
+    }
+    previous = key;
     return (boundary ? leading : ', ') + label + ': ';
   });
 }
@@ -401,6 +448,9 @@ export function extractVoiceMemo(text, timestamp, durationOptions, now = new Dat
     .replace(/\bname\s+(?:slash\s+s|s in brackets)\b/gi, 'names')
     .replace(/\b(?:[Mm]r|[Mm]rs|[Mm]s|[Mm]iss|[Dd]r)\.?\s+(?=\p{Lu})/gu, '')
     .replace(/\b(St|Mt)\.\s+(?=\p{Lu})/gu, '$1 '));
+  // Keep explicit notes out of metadata inference (e.g. “goes to church”).
+  const noteText = text;
+  text = text.replace(new RegExp('\\bnotes?:[\\s\\S]*?(?=,\\s*(?:' + spokenFieldLabels + '):|[.!?;]\\s*(?:' + spokenFieldLabels + '):|$)', 'gi'), ', ');
   const clause = '([^,.!?;]+?)(?=\\s+(?:and|but|who|which|we|he|she|they|for)\\b|[,.!?;]|$)';
   const extract = (prefix) => [...text.matchAll(new RegExp(prefix + clause, 'gi'))].at(-1)?.[1];
   const churchBoundary = '(?=\\s+(?:' + spokenFieldLabels.replace('|church', '|church(?=\\s*:)') + '|who|but|(?:and )?(?:he|she|they|we))\\b|[,.!?;]|$)';
@@ -487,7 +537,7 @@ export function extractVoiceMemo(text, timestamp, durationOptions, now = new Dat
   const duration = voiceDuration((lengthStatements.length ? lengthStatements : durationClauses).join('. '), durationOptions);
   const occurredAt = voiceTimestamp(text, timestamp, relativeTime, now);
   const person = voiceConversationNames(text, witnessNames, location, church);
-  const notes = voiceMemoNotes(text, { person, location, church, witnessNames }, progressMatches);
+  const notes = voiceMemoNotes(noteText, { person, location, church, witnessNames }, progressMatches);
   return { person, location: voiceText(location, 'location'), church: voiceText(church), duration,
     occurredAt, outcome, hearers, professions, witnessNames, notes };
 }
