@@ -17,7 +17,7 @@
   <meta name="apple-mobile-web-app-title" content="GoWitness">
   <link rel="apple-touch-icon" href="icons/gowitness-x02-180.png" sizes="180x180">
   
-  <link rel="stylesheet" href="style.css?v=103">
+  <link rel="stylesheet" href="style.css?v=104">
 </head>
 <body>
   <svg hidden aria-hidden="true">
@@ -305,7 +305,7 @@
               <div class="full-log-link"><button type="button" class="btn outline full-chat-log-link" data-tab="tab-chat-log" data-log-entry="home">View full log of chats</button></div>
             </div>
           </section>
-          <p class="last-update-note">Last update <time id="home-release-time" datetime="2026-12-15T17:34:44.315Z">12/15/26, 12:34 p.m.</time></p>
+          <p class="last-update-note">Last update <time id="home-release-time" datetime="2026-12-15T18:10:09.761Z">12/15/26, 1:10 p.m.</time></p>
         </div>
 
         <!-- TAB 1: CHAT LOG -->
@@ -1069,6 +1069,15 @@
       </div>
     </dialog>
 
+    <dialog id="chat-locality-permission" class="chat-record-dialog" aria-labelledby="chat-locality-title" aria-describedby="chat-locality-description">
+      <h2 id="chat-locality-title">Save the nearest city?</h2>
+      <p id="chat-locality-description">Your exact location stays on your device. Pins use the nearest city center, based on GPS or a matching event.</p>
+      <form method="dialog" class="chat-record-actions">
+        <button type="submit" class="btn primary" value="continue" autofocus>Continue</button>
+        <button type="submit" class="btn outline" value="skip">Not now</button>
+      </form>
+    </dialog>
+
     <dialog id="delete-chat-dialog" class="chat-record-dialog" aria-labelledby="delete-chat-title" aria-describedby="delete-chat-description">
       <h2 id="delete-chat-title">Delete chat?</h2>
       <p id="delete-chat-description"></p>
@@ -1599,8 +1608,8 @@
   <script src="release-history.js"></script>
   <script src="release-notes.js"></script>
   <script src="weekly-goals.js?v=3"></script>
-  <script src="app.js?v=100"></script>
-  <script src="form-fields.js?v=2"></script>
+  <script src="app.js?v=101"></script>
+  <script src="form-fields.js?v=3"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

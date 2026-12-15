@@ -37,7 +37,7 @@ if (stampSource) {
     'app.js', 'weekly-goals.js', 'config.js', 'form-fields.js', 'manifest.json', 'release-history.js', 'release-notes.js',
     'signup.html', 'signup.js', 'style.css', 'supabase.js', 'sw.js',
     'text-validation.mjs', 'voice-memo-fields.mjs', 'voice-transcription-worker.js',
-    'voice-transcription.js',
+    'voice-transcription.js', 'chat-locality.mjs', 'cities500.json',
   ];
   const icons = ['favicon-32.png', 'gowitness-mark.svg', 'gowitness-wordmark.png', 'gowitness-wordmark.svg', 'gowitness-x02-192.png', 'gowitness-x02-512.png', 'gowitness-x02-180.png'];
   const outputIcons = new URL('icons/', output);

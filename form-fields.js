@@ -1,4 +1,13 @@
 (() => {
+  // WebKit can send native pinch gestures independently of CSS touch-action.
+  // Leave one-finger scrolling, pull-to-refresh, and keyboard zoom alone.
+  function preventPinch(event) {
+    if (event.cancelable) event.preventDefault();
+  }
+  for (const type of ['gesturestart', 'gesturechange']) {
+    document.addEventListener(type, preventPinch, { passive: false });
+  }
+
   function resizeTextarea(field) {
     if (!field.getClientRects().length) return;
     field.style.height = 'auto';

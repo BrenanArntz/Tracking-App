@@ -87,3 +87,11 @@ window.TRACKING_APP_CHANGELOG = {
 ```
 
 The dialog requires a version, a valid `releaseDate` in `M/D/YYYY` format, and at least one nonblank change; a version by itself never triggers it. Accounts whose profile was created on or after the release date (UTC calendar date) will not see the announcement. Leave `releaseDate` empty until the release date is known; an empty or invalid date disables the announcement. For updates that should not show a changelog, leave `version` empty and `changes` empty. Clear the previous entries when preparing a non-announced update so new accounts do not see old notes.
+
+### Optional chat city capture
+
+Apply [the chat localities migration](supabase/migrations/20261215180000_chat_localities.sql) before enabling the new build. New chats save first. Continue remembers consent for this account on this device. Not now skips both GPS and event lookup until reload. With browser location permission on HTTPS or localhost, the device then looks up the nearest city at logging time. This may differ from where a backdated chat happened. The directory downloads on first use. Closing the page before the lookup finishes may leave the chat unmapped.
+
+Only the author can read the separate city record through the app. It contains the chat ID, GeoNames ID, city name, region code and country code. Deleting a chat removes its city record. If device location fails, including when permission is declined, the only fallback is a single non-canceled Going event on the active team whose title matches the saved location and whose actual time window includes the logged chat time. Its Location or Address must contain a valid decimal coordinate pair. The source is recorded as device or event. No profile city, text geocoding or default pins are used. The map helper groups recognized records at public city centers. It skips missing or unknown IDs. GPS accuracy worse than 10 km or a nearest settlement over 50 km away leaves the chat unmapped.
+
+City data from [GeoNames cities500](https://download.geonames.org/export/dump/), December 11, 2026, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Selected columns, rounded city centers, excluded former settlements and subdivisions. Run `node --test tests/chat-locality.mjs` to check the lookup and map filtering.

@@ -2663,6 +2663,7 @@ logoutBtn.addEventListener('click', async () => {
     await window.signOutUser();
   }
   localStorage.removeItem(STAY_SIGNED_IN_KEY);
+  if (localityDialog.open) localityDialog.close();
   currentUser = null;
   weeklyGoals.clear();
   homeStreakHistory = null;
@@ -4011,7 +4012,7 @@ function chatLocationEvents(events, { group, userId, timezone }) {
     if (!Number.isFinite(end)) return [];
     const firstDay = formatDateForTimezone(new Date(start), eventTimezone);
     const dayStart = Date.parse(localDateTimeToUTC(firstDay + 'T00:00', eventTimezone));
-    return [{ title, start, end, firstDay, dayStart }];
+    return [{ title, start, end, firstDay, dayStart, location: event.location, address: event.address }];
   });
 }
 
@@ -4344,6 +4345,59 @@ document.addEventListener('click', (event) => {
   input.dispatchEvent(new Event('change', { bubbles: true }));
 });
 
+const localityDialog = document.getElementById('chat-locality-permission');
+const skippedLocality = new Set();
+
+async function allowChatLocality(authorId) {
+  const key = 'gowitness-chat-locality-opt-in:' + authorId;
+  if (skippedLocality.has(authorId) || localityDialog.open) return false;
+  if (localStorage.getItem(key) === 'yes') return true;
+  localityDialog.returnValue = '';
+  const closed = new Promise(resolve => localityDialog.addEventListener('close', resolve, { once: true }));
+  localityDialog.showModal();
+  await closed;
+  if (currentUser?.authUserId !== authorId) return false;
+  if (localityDialog.returnValue !== 'continue') {
+    skippedLocality.add(authorId);
+    return false;
+  }
+  localStorage.setItem(key, 'yes');
+  return true;
+}
+
+// Run separately from the chat insert. A permission prompt or slow directory
+// download must never block Save + or attach a result to the next draft.
+async function saveChatLocality(chat, client, timezone) {
+  const { id: chatId, authorId } = chat;
+  const active = () => currentUser?.authUserId === authorId && !deletedChatIds.has(chatId);
+  try {
+    if (!active() || !await allowChatLocality(authorId) || !active()) return;
+    const { resolveChatLocality, matchingEventPosition } = await import('./chat-locality.mjs');
+    const city = await resolveChatLocality(active, () => {
+      if (!chat.date || !chat.chatTime || !chat.location) return;
+      const at = Date.parse(localDateTimeToUTC(chat.date + 'T' + chat.chatTime, timezone));
+      const going = chatLocationEvents(getStoredArray(eventCacheKey()), {
+        group: chat.groupName, userId: authorId, timezone
+      });
+      return matchingEventPosition(going, chat.location, at);
+    });
+    if (!city || !active()) return;
+    const record = { chat_id: chatId, source: city.source, geoname_id: city.id, city: city.name, region: city.region, country: city.country };
+    if (client) {
+      const { error } = await client.from('chat_localities').insert(record);
+      if (error) console.warn('Chat saved without a city. Check the chat localities migration and connection.');
+    } else {
+      const logs = getStoredArray('evangelism_logs');
+      const saved = logs.find(log => log.id === chatId && log.authorId === authorId);
+      if (!saved) return;
+      saved.locality = record;
+      localStorage.setItem('evangelism_logs', JSON.stringify(logs));
+    }
+  } catch {
+    // Permission denial, timeout, or an unavailable dataset leaves the chat unmapped.
+  }
+}
+
 document.getElementById('tracker-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const blockedField = firstBlockedChatField(e.currentTarget);
@@ -4434,6 +4488,7 @@ document.getElementById('tracker-form').addEventListener('submit', async (e) => 
   const logs = JSON.parse(localStorage.getItem('evangelism_logs') || '[]');
   logs.unshift(newLog);
   localStorage.setItem('evangelism_logs', JSON.stringify(logs));
+  void saveChatLocality(newLog, supabase, chatDateDefaultTimezone || getBrowserTimezone());
   if (version !== newChatVersion) {
     await renderLogs();
     return;
@@ -10261,6 +10316,7 @@ document.getElementById('set-password-form').addEventListener('submit', async (e
   }
 
   localStorage.removeItem(STAY_SIGNED_IN_KEY);
+  if (localityDialog.open) localityDialog.close();
   currentUser = null;
   weeklyGoals.clear();
   dashboardScreen.classList.remove('active');

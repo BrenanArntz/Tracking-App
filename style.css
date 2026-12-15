@@ -204,8 +204,8 @@ dialog:modal,
 .modal.active,
 .modal.active * { user-select: text; }
 
-/* Suppress double-tap zoom even inside nested scrollers. Keep scrolling and pinch zoom. */
-* { touch-action: manipulation; }
+/* Allow scrolling in either direction without double-tap or pinch zoom. */
+* { touch-action: pan-x pan-y; }
 
 html, body {
   margin: 0;
@@ -3921,7 +3921,8 @@ select option { background: var(--bg-elevated); color: var(--text-primary); }
   color: var(--ink);
   box-shadow: 0 12px 36px var(--dialog-shadow);
 }
-#delete-chat-dialog { max-width: 28rem; }
+#delete-chat-dialog, #chat-locality-permission { max-width: 28rem; }
+#chat-locality-description { margin: 0 0 1rem; line-height: 1.45; }
 .chat-record-dialog h2 { margin: 0 0 .8rem; font-size: 1.15rem; }
 .chat-record-dialog p:empty { display: none; }
 .chat-record-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
