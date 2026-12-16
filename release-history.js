@@ -11,8 +11,10 @@ const updateVersions = {
 
 // Record shipped changes newest first. A new release on the same day can supply its own version.
 const updateEntries = [
+  ["2026-12-15", "Who witnessed today and yesterday now use the conversation date and time in each team’s time zone. Late entries count on the day they happened."],
+  ["2026-12-15", "Pull down on Home for a smoother bounce and a check for app updates alongside new activity. GoWitness reloads when a newer version is available and Home is idle."],
   ["2026-12-15", "With location permission, new chats can record the nearest city and region at save time. If unavailable, matching events you RSVP’d Going to can supply the city. Exact device coordinates stay on your device."],
-  ["2026-12-15", "Prevent accidental pinch zoom while scrolling through GoWitness."],
+  ["2026-12-15", "Block accidental pinch zoom even when a second finger touches the screen during a scroll."],
   ["2026-12-15", "Add a Chat starts a fresh draft after you choose progress. Use the progress button inside a chat to keep your entries."],
   ["2026-12-15", "Pull down on Home to refresh without clearing the dashboard. Retry if your connection drops."],
   ["2026-12-15", "Say progress zero through eight in a voice memo to replace the selected progress level."],

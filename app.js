@@ -3044,6 +3044,7 @@ function switchTab(tabId) {
   window.scrollTo({ top: 0, behavior: 'instant' });
   if (tabId === 'tab-tracker') autofillChatLocation();
   else showChurchSuggestions(false);
+  if (tabId === 'tab-home') refreshWitnessDayIfDue();
   if (tabId === 'tab-home') renderHomeStreak();
   if (tabId === 'tab-home') void weeklyGoals.refresh();
   if (tabId === 'tab-account') void openAccountTab();
@@ -4417,7 +4418,18 @@ async function saveChatLocality(chat, client, timezone) {
   }
 }
 
-document.getElementById('tracker-form').addEventListener('submit', async (e) => {
+// Keep release reloads from interrupting chat uploads or a pending city lookup.
+let pendingChatWork = 0;
+newChatForm.addEventListener('submit', async e => {
+  pendingChatWork++;
+  try {
+    await submitNewChat(e);
+  } finally {
+    pendingChatWork--;
+  }
+});
+
+async function submitNewChat(e) {
   e.preventDefault();
   const blockedField = firstBlockedChatField(e.currentTarget);
   if (blockedField) {
@@ -4507,7 +4519,9 @@ document.getElementById('tracker-form').addEventListener('submit', async (e) => 
   const logs = JSON.parse(localStorage.getItem('evangelism_logs') || '[]');
   logs.unshift(newLog);
   localStorage.setItem('evangelism_logs', JSON.stringify(logs));
-  void saveChatLocality(newLog, supabase, chatDateDefaultTimezone || getBrowserTimezone());
+  pendingChatWork++;
+  void saveChatLocality(newLog, supabase, chatDateDefaultTimezone || getBrowserTimezone())
+    .finally(() => pendingChatWork--);
   if (version !== newChatVersion) {
     await renderLogs();
     return;
@@ -4521,7 +4535,7 @@ document.getElementById('tracker-form').addEventListener('submit', async (e) => 
   }
   await renderLogs();
   void renderTeamAchievements(getStoredArray('evangelism_logs'));
-  await renderWitnessesToday();
+  await Promise.all([renderWitnessesToday(), renderWitnessesToday('yesterday')]);
   if (nextVersion !== newChatVersion) return;
   if (saveAndContinue) {
     switchTab('tab-tracker');
@@ -4529,7 +4543,7 @@ document.getElementById('tracker-form').addEventListener('submit', async (e) => 
   } else {
     switchTab('tab-home');
   }
-});
+}
 
 for (const prefix of ['', 'edit-']) {
   const button = document.getElementById(prefix + 'toggle-evangelists');
@@ -7357,6 +7371,7 @@ document.getElementById('rename-team-form').addEventListener('submit', async (e)
   renderEvangelistCheckboxes();
   await renderLogs();
   await renderCalendar();
+  await Promise.all([renderWitnessesToday(), renderWitnessesToday('yesterday')]);
   await renderResources();
   alert(`Group settings updated successfully for "${newName}".`);
 });
@@ -7738,7 +7753,7 @@ document.getElementById('add-member-form').addEventListener('submit', async (e) 
   renderEvangelistCheckboxes();
   if (legacyNameToLink) {
     await renderLogs();
-    await renderWitnessesToday();
+    await Promise.all([renderWitnessesToday(), renderWitnessesToday('yesterday')]);
   }
   const notices = [memberNotice, linkNotice].filter(Boolean);
   if (notices.length) alert(notices.join('\n\n'));
@@ -8471,60 +8486,91 @@ async function saveGroupCountry(groupName, groupId, country) {
   localStorage.setItem('evangelism_group_countries', JSON.stringify(localCountries));
 }
 
-async function loadRecentWitnessLogs(startHours = 0, endHours = 24) {
-  const now = Date.now();
-  const cutoff = now - endHours * 60 * 60 * 1000;
-  const start = now - startHours * 60 * 60 * 1000;
-  const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
-  if (!supabase) {
-    const groupCountries = JSON.parse(localStorage.getItem('evangelism_group_countries') || '{}');
-    const recentLogs = getStoredArray('evangelism_logs').filter(log => {
-      const createdAt = Date.parse(log.createdAt || '');
-      return Number.isFinite(createdAt)
-        && createdAt >= cutoff
-        && createdAt < start
-        && createdAt <= now;
-    });
+// log_date and chat_time are wall-clock values in the conversation team's zone.
+function partitionWitnessChats(chats, now) {
+  const days = { today: [], yesterday: [], nextRefresh: Infinity };
+  const clocks = new Map();
+  for (const chat of chats) {
+    if (!chat.date || !chat.groupName || !isDashboardTeamVisible(chat.groupName)) continue;
+    const zone = chat.teamTimezone;
+    if (!clocks.has(zone)) {
+      const parts = getTimezoneDateParts(now, zone);
+      const today = `${parts.year}-${parts.month}-${parts.day}`;
+      clocks.set(zone, { today, yesterday: eventDayOffset(today, -1), time: parts.hour + ':' + parts.minute });
+      const midnight = localDateTimeToUTC(eventDayOffset(today, 1) + 'T00:00', zone);
+      days.nextRefresh = Math.min(days.nextRefresh, Date.parse(midnight));
+    }
+    const clock = clocks.get(zone);
+    if (chat.date === clock.yesterday) days.yesterday.push(chat);
+    if (chat.date !== clock.today) continue;
+    if (chat.chatTime && chat.chatTime > clock.time) {
+      const due = Date.parse(localDateTimeToUTC(chat.date + 'T' + chat.chatTime, zone));
+      if (due > now.getTime()) days.nextRefresh = Math.min(days.nextRefresh, due);
+    } else {
+      days.today.push(chat);
+    }
+  }
+  return days;
+}
 
-    const witnesses = new Map();
-    recentLogs.forEach(log => {
-      const names = normalizeWitnessNames(log.evangelists && log.evangelists.length
-        ? getEvangelistNames(log.evangelists)
-        : [getChatAuthorName(log)]);
-      if (!names.length) return;
-      const team = log.groupName || '';
-      const teamKey = names.map(name => name.trim().toLowerCase()).join('|');
-      const witnessKey = `${teamKey}|${team}`;
-      const witness = witnesses.get(witnessKey) || {
-        participants: names,
-        group_name: team,
-        country: groupCountries[team] || '',
-        chat_count: 0,
-        chat_ids: []
-      };
-      witness.chat_count++;
-      witness.chat_ids.push(String(log.id));
-      witnesses.set(witnessKey, witness);
-    });
-    return Array.from(witnesses.values());
+async function fetchWitnessDays() {
+  const client = window.getSupabaseClient?.();
+  if (client) {
+    const { data, error } = await loadDashboardChatPages(() => client.rpc('dashboard_witness_chats'));
+    if (!error && data) return partitionWitnessChats(data.map(mapRecentWitnessChat), new Date());
+    if (!['PGRST202', '42883'].includes(error?.code)) throw error || new Error('Missing witness data');
   }
 
-    const { data, error } = await supabase.rpc('recent_group_witness_activity_window', {
-      p_start_hours: startHours, p_end_hours: endHours
-    });
-    if (error) {
-      if (startHours === 0 && endHours === 24) {
-        const fallback = await supabase.rpc('recent_group_witness_activity');
-        if (!fallback.error) return fallback.data || [];
-      }
-      throw new Error(error.message);
-    }
-
-  return data || [];
+  // Support local profiles and installations still waiting for the new RPC.
+  const zones = new Map();
+  let chats;
+  if (client) {
+    const utcDay = new Date().toISOString().slice(0, 10);
+    const [groups, logs] = await Promise.all([
+      client.from('groups').select('name, timezone'),
+      loadDashboardChatPages(() => client.rpc('all_chat_logs_for_dashboard')
+        .gte('log_date', eventDayOffset(utcDay, -2)).lte('log_date', eventDayOffset(utcDay, 1)))
+    ]);
+    if (groups.error || logs.error) throw groups.error || logs.error;
+    groups.data.forEach(group => zones.set(group.name, group.timezone));
+    chats = logs.data.map(mapRecentWitnessChat);
+  } else {
+    loadLocalGroupsFromStorage().forEach(group => zones.set(group.name, group.timezone));
+    chats = getStoredArray('evangelism_logs');
+  }
+  const team = getEffectiveGroupName();
+  if (!client || !zones.has(team)) zones.set(team, await getEffectiveGroupTimezone());
+  const visible = chats.filter(chat => isDashboardTeamVisible(chat.groupName));
+  return partitionWitnessChats(visible.map(chat => {
+    const teamTimezone = zones.get(chat.groupName);
+    if (!teamTimezone) throw new Error('Team time zone unavailable. Apply the dashboard_witness_chats migration.');
+    return { ...chat, teamTimezone };
+  }), new Date());
 }
+
+// Pair Today and Yesterday on the same snapshot, without caching across refreshes.
+let witnessRequest;
+function loadWitnessDays() {
+  if (!witnessRequest || witnessRequest.user !== currentUser) {
+    witnessRequest = { user: currentUser, days: fetchWitnessDays() };
+    queueMicrotask(() => { witnessRequest = null; });
+  }
+  return witnessRequest.days;
+}
+
+let witnessTimer;
+let witnessRefreshAt = Infinity;
+function refreshWitnessDayIfDue() {
+  if (document.hidden || !homeVisible() || Date.now() < witnessRefreshAt) return;
+  witnessRefreshAt = Infinity;
+  void renderWitnessesToday();
+  void renderWitnessesToday('yesterday');
+}
+document.addEventListener('visibilitychange', refreshWitnessDayIfDue);
 
 function mapRecentWitnessChat(chat) {
   return {
+    teamTimezone: chat.team_timezone,
     id: chat.id,
     authorId: chat.author_id,
     authorName: chat.author_name || '',
@@ -8543,37 +8589,6 @@ function mapRecentWitnessChat(chat) {
     photo: chat.photo_url || '',
     createdAt: chat.created_at || ''
   };
-}
-
-async function loadWitnessChats(chatIds, startHours = 0, endHours = 24) {
-  const now = Date.now();
-  const cutoff = now - endHours * 60 * 60 * 1000;
-  const start = now - startHours * 60 * 60 * 1000;
-  const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
-  if (!supabase) {
-    return getStoredArray('evangelism_logs')
-      .filter(log => {
-        const createdAt = Date.parse(log.createdAt || '');
-        return chatIds.includes(String(log.id))
-          && Number.isFinite(createdAt)
-          && createdAt >= cutoff
-          && createdAt < start
-          && createdAt <= now;
-      })
-      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-  }
-
-  const { data, error } = await supabase.rpc('recent_group_witness_chats_window', {
-    p_chat_ids: chatIds, p_start_hours: startHours, p_end_hours: endHours
-  });
-  if (error) {
-    if (startHours === 0 && endHours === 24) {
-      const fallback = await supabase.rpc('recent_group_witness_chats', { p_chat_ids: chatIds });
-      if (!fallback.error) return (fallback.data || []).map(mapRecentWitnessChat);
-    }
-    throw new Error(error.message);
-  }
-  return (data || []).map(mapRecentWitnessChat);
 }
 
 function createWitnessChatListItem(chat, sourceDialog) {
@@ -8604,7 +8619,7 @@ function createWitnessChatListItem(chat, sourceDialog) {
   return { item, reactions: item.querySelector('.witness-chat-reactions') };
 }
 
-async function showRecentWitnessChats(person, startHours, endHours, period) {
+async function showRecentWitnessChats(person, chats) {
   const request = ++recentWitnessChatsRequest;
   calendarDayDialogWasOpened = false;
   const dialog = document.getElementById('recent-witness-chats-dialog');
@@ -8614,16 +8629,13 @@ async function showRecentWitnessChats(person, startHours, endHours, period) {
   if (!dialog || !title || !subtitle || !list) return;
 
   title.textContent = `${person.name}'s witnessing log`;
-  const date = new Date();
-  if (period === 'yesterday') date.setDate(date.getDate() - 1);
-  subtitle.textContent = date.toLocaleDateString(undefined, {
+  subtitle.textContent = [...new Set(chats.map(chat => chat.date))].map(day => eventPlainDate(day, {
     weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'
-  });
+  })).join(' · ');
   list.innerHTML = '<li class="empty-state">Loading chats...</li>';
   if (!dialog.open) dialog.showModal();
 
   try {
-    const chats = await loadWitnessChats(person.chatIds, startHours, endHours);
     let reactions = [];
     let reactionsUnavailable = false;
     try {
@@ -8656,8 +8668,6 @@ const witnessRenderVersions = new Map();
 async function renderWitnessesToday(period = 'today', { preserveActivity = false } = {}) {
   const user = currentUser;
   const isToday = period === 'today';
-  const startHours = isToday ? 0 : 24;
-  const endHours = isToday ? 24 : 48;
   const suffix = isToday ? 'today' : 'yesterday';
   const summaryCount = document.getElementById(`witnesses-${suffix}-count`);
   const list = document.getElementById(`witnesses-${suffix}-list`);
@@ -8673,29 +8683,28 @@ async function renderWitnessesToday(period = 'today', { preserveActivity = false
   }
 
   try {
-    const witnesses = await loadRecentWitnessLogs(startHours, endHours);
+    const days = await loadWitnessDays();
+    if (currentUser !== user || witnessRenderVersions.get(period) !== renderVersion) return;
+    clearTimeout(witnessTimer);
+    witnessRefreshAt = days.nextRefresh;
+    if (Number.isFinite(witnessRefreshAt)) {
+      witnessTimer = setTimeout(refreshWitnessDayIfDue, Math.max(0, witnessRefreshAt - Date.now()) + 100);
+    }
+    const chatById = new Map(days[period].map(chat => [String(chat.id), chat]));
     const witnessCounts = new Map();
-    witnesses.forEach(witness => {
-      if (!witness.group_name || !isDashboardTeamVisible(witness.group_name)) return;
-      const participants = normalizeWitnessNames(witness.participants);
-      if (!participants.length) return;
-      const chatIds = [...new Set((witness.chat_ids || []).map(String))];
-      participants.forEach(name => {
-        const key = name.trim().toLowerCase();
-        let person = witnessCounts.get(key);
-        if (!person) {
-          person = { name, chatIds: new Set(), fallbackChats: 0 };
-          witnessCounts.set(key, person);
-        }
-        if (chatIds.length) chatIds.forEach(id => person.chatIds.add(id));
-        else person.fallbackChats += Number(witness.chat_count) || 0;
+    chatById.forEach((chat, id) => {
+      const names = chat.evangelists?.length ? getEvangelistNames(chat.evangelists) : [getChatAuthorName(chat)];
+      normalizeWitnessNames(names).forEach(name => {
+        const key = name.toLowerCase();
+        if (!witnessCounts.has(key)) witnessCounts.set(key, { name, chatIds: new Set() });
+        witnessCounts.get(key).chatIds.add(id);
       });
     });
 
     const witnessList = Array.from(witnessCounts.values())
       .map(person => ({
         participants: [person.name],
-        chats: person.chatIds.size || person.fallbackChats,
+        chats: person.chatIds.size,
         chatIds: [...person.chatIds]
       }))
       .filter(person => person.chats > 0)
@@ -8705,20 +8714,9 @@ async function renderWitnessesToday(period = 'today', { preserveActivity = false
     if (currentUser !== user || witnessRenderVersions.get(period) !== renderVersion) return;
 
     const allChatIds = [...new Set(witnessList.flatMap(witness => witness.chatIds))];
-    let chatById = new Map();
-    if (allChatIds.length) {
-      try {
-        const chats = await loadWitnessChats(allChatIds, startHours, endHours);
-        chatById = new Map(chats.map(chat => [String(chat.id), chat]));
-      } catch (error) {
-        console.warn('Unable to load witnessing durations:', error.message);
-        if (preserveActivity) return false;
-      }
-    }
-    if (currentUser !== user || witnessRenderVersions.get(period) !== renderVersion) return;
     summaryCount.textContent = `(${peopleCount} ${peopleCount === 1 ? 'person' : 'people'})`;
     if (!witnessList.length) {
-      list.innerHTML = `<li class="empty-state">${isToday ? 'No chats have been logged in the last 24 hours.' : 'No chats have been logged.'}</li>`;
+      list.innerHTML = `<li class="empty-state">No chats have been logged ${suffix}.</li>`;
       if (teamTotal) teamTotal.textContent = '';
       return true;
     }
@@ -8753,9 +8751,9 @@ async function renderWitnessesToday(period = 'today', { preserveActivity = false
       count.className = 'witnesses-today-chat-count';
       count.textContent = `(${witness.chats} ${witness.chats === 1 ? 'chat' : 'chats'})`;
       count.setAttribute('aria-label', `View ${witness.chats} ${witness.chats === 1 ? 'chat' : 'chats'} for ${witness.participants[0]}`);
-      count.addEventListener('click', () => showRecentWitnessChats({
-        name: witness.participants[0], chatIds: witness.chatIds
-      }, startHours, endHours, period));
+      count.addEventListener('click', () => showRecentWitnessChats(
+        { name: witness.participants[0] }, witness.chatIds.map(id => chatById.get(id))
+      ));
       item.append(name, duration, count);
       items.appendChild(item);
     });
@@ -8787,10 +8785,68 @@ function homeVisible() {
   return currentUser && dashboardScreen.classList.contains('active') && homeTab.classList.contains('active');
 }
 
-function showRefreshIndicator(state) {
+function showRefreshIndicator(state, pullOffset) {
   clearTimeout(popTimer);
+  const header = homeSpinner.parentElement;
+  if (pullOffset === undefined) header.style.removeProperty('--home-pull');
+  else header.style.setProperty('--home-pull', pullOffset + 'px');
   homeSpinner.dataset.state = state;
   if (state === 'done') popTimer = setTimeout(() => showRefreshIndicator(''), 330);
+}
+
+const updateToast = document.getElementById('home-update-toast');
+
+// Both direct staging pushes and packaged builds stamp the same Home marker.
+async function hasNewHomeRelease() {
+  const current = Date.parse(document.getElementById('home-release-time')?.dateTime);
+  if (!Number.isFinite(current)) return false;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
+  try {
+    const url = new URL('./', location.href);
+    url.searchParams.set('gw-release-check', String(current));
+    const response = await fetch(url, { cache: 'no-store', signal: controller.signal });
+    if (!response.ok) return false;
+    const html = await response.text();
+    const stamp = /<time id="home-release-time" datetime="([^"]+)"/.exec(html)?.[1];
+    return Date.parse(stamp) > current;
+  } catch {
+    // A failed release check must not turn a successful data refresh into an error.
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function canReloadHome(user) {
+  return currentUser === user && homeVisible() && navigator.onLine && !document.hidden
+    && !voiceSession && !pendingChatWork && !pendingAchievementReactions.size
+    && !document.querySelector('dialog[open], .modal.active, [data-busy="true"], #goal-celebration:not(:empty)')
+    && !document.activeElement?.matches('input, textarea, select, [contenteditable]');
+}
+
+// Opening a form during either the check or toast defers the update to another swipe.
+function watchHomeUpdate(user) {
+  const listeners = new AbortController();
+  const stop = () => {
+    listeners.abort();
+    updateToast.hidden = true;
+  };
+  for (const type of ['pointerdown', 'keydown', 'input', 'visibilitychange', 'beforetoggle']) {
+    document.addEventListener(type, stop, { capture: true, signal: listeners.signal });
+  }
+  const safe = () => !listeners.signal.aborted && canReloadHome(user);
+  return {
+    stop,
+    async reload() {
+      if (!safe()) return;
+      updateToast.hidden = false;
+      await new Promise(resolve => setTimeout(resolve, 900));
+      if (!safe()) return;
+      // Only a user-initiated refresh calls this, never initial load.
+      location.reload();
+    }
+  };
 }
 
 async function refreshHome() {
@@ -8802,9 +8858,11 @@ async function refreshHome() {
   refreshActivityButton.setAttribute('aria-disabled', 'true');
   homeTab.setAttribute('aria-busy', 'true');
   showRefreshIndicator('busy');
+  const update = watchHomeUpdate(user);
   let success = false;
   try {
     if (!navigator.onLine) return;
+    const newerRelease = hasNewHomeRelease();
     const results = await Promise.allSettled([
       renderWitnessesToday('today', { preserveActivity: true }),
       renderWitnessesToday('yesterday', { preserveActivity: true }),
@@ -8813,7 +8871,9 @@ async function refreshHome() {
       refreshHomeEvents(user, getEffectiveGroupTimezone())
     ]);
     success = results.every(result => result.status === 'fulfilled' && result.value !== false);
+    if (await newerRelease) await update.reload();
   } finally {
+    update.stop();
     if (refreshOwner === user) {
       refreshOwner = null;
       refreshActivityButton.removeAttribute('aria-disabled');
@@ -8850,8 +8910,10 @@ dashboardScreen.addEventListener('touchmove', event => {
   const distance = touch.clientY - pullStart.y;
   if (distance <= 0 || Math.abs(touch.clientX - pullStart.x) > distance) return cancelHomePull();
   if (event.cancelable) event.preventDefault();
-  pullStart.ready = distance >= 65;
-  showRefreshIndicator(pullStart.ready ? 'ready' : distance >= 10 ? 'pull' : '');
+  // Follow the finger directly, then resist longer pulls without a hard stop.
+  pullStart.ready = distance >= 85;
+  const offset = 112 * (1 - Math.exp(-distance / 115));
+  showRefreshIndicator(pullStart.ready ? 'ready' : offset >= 24 ? 'pull' : 'drag', offset);
 }, { passive: false });
 
 dashboardScreen.addEventListener('touchend', () => {
@@ -10078,7 +10140,7 @@ document.getElementById('edit-user-form').addEventListener('submit', async (e) =
     await renderTeamPhotos();
     renderEvangelistCheckboxes();
     await renderLogs();
-    await renderWitnessesToday();
+    await Promise.all([renderWitnessesToday(), renderWitnessesToday('yesterday')]);
     await renderCalendar();
     if (currentUser && currentUser.role === 'super_admin') {
       invalidateAdminAccountSetupStatuses();

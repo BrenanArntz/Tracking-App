@@ -17,7 +17,7 @@
   <meta name="apple-mobile-web-app-title" content="GoWitness">
   <link rel="apple-touch-icon" href="icons/gowitness-x02-180.png" sizes="180x180">
   
-  <link rel="stylesheet" href="style.css?v=106">
+  <link rel="stylesheet" href="style.css?v=108">
 </head>
 <body>
   <svg hidden aria-hidden="true">
@@ -218,6 +218,7 @@
 
         <!-- HOME TAB -->
         <div id="tab-home" class="tab-content active">
+          <div id="home-update-toast" role="status" hidden>Updating GoWitness…</div>
           <div id="home-refresh-notice" role="status" hidden>
             <span>Some updates couldn’t load. Showing the latest available data.</span>
             <button type="button" class="btn outline">Retry</button>
@@ -305,7 +306,7 @@
               <div class="full-log-link"><button type="button" class="btn outline full-chat-log-link" data-tab="tab-chat-log" data-log-entry="home">View full log of chats</button></div>
             </div>
           </section>
-          <p class="last-update-note">Last update <time id="home-release-time" datetime="2026-12-15T18:10:09.761Z">12/15/26, 1:10 p.m.</time></p>
+          <p class="last-update-note">Last update <time id="home-release-time" datetime="2026-12-16T03:04:49.610Z">12/15/26, 10:04 p.m.</time></p>
         </div>
 
         <!-- TAB 1: CHAT LOG -->
@@ -512,12 +513,12 @@
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 15.74-6.26L21 8m0-5v5h-5m5 4a9 9 0 0 1-15.74 6.26L3 16m0 5v-5h5"/></svg>
                   </button>
                 </div>
-                <p class="witnesses-today-explanation">People who have had a chat in the last 24 hours</p>
+                <p class="witnesses-today-explanation">People who have had a chat today</p>
               </div>
             </div>
             <div class="witnesses-today-content" id="witnesses-today-content">
               <ul id="witnesses-today-list" class="log-list">
-                <li class="empty-state">Expand to see who has logged chats in the last 24 hours.</li>
+                <li class="empty-state">Expand to see who has logged chats today.</li>
               </ul>
               <p id="witnesses-today-team-total" class="witnesses-today-team-total"></p>
             </div>
@@ -530,12 +531,12 @@
                   <span>Who witnessed yesterday <span id="witnesses-yesterday-count" class="witnesses-summary-count">(0)</span></span>
                   <span class="witnesses-today-chevron" aria-hidden="true"></span>
                 </button>
-                <p class="witnesses-today-explanation">People who have had a chat in the last 48-24 hours</p>
+                <p class="witnesses-today-explanation">People who have had a chat yesterday</p>
               </div>
             </div>
             <div class="witnesses-today-content" id="witnesses-yesterday-content">
               <ul id="witnesses-yesterday-list" class="log-list">
-                <li class="empty-state">Expand to see who logged chats 48-24 hours ago.</li>
+                <li class="empty-state">Expand to see who logged chats yesterday.</li>
               </ul>
               <p id="witnesses-yesterday-team-total" class="witnesses-today-team-total"></p>
             </div>
@@ -1608,8 +1609,8 @@
   <script src="release-history.js"></script>
   <script src="release-notes.js"></script>
   <script src="weekly-goals.js?v=3"></script>
-  <script src="app.js?v=102"></script>
-  <script src="form-fields.js?v=3"></script>
+  <script src="app.js?v=104"></script>
+  <script src="form-fields.js?v=4"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

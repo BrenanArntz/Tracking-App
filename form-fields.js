@@ -4,9 +4,18 @@
   function preventPinch(event) {
     if (event.cancelable) event.preventDefault();
   }
+  const pinchOptions = { capture: true, passive: false };
   for (const type of ['gesturestart', 'gesturechange']) {
-    document.addEventListener(type, preventPinch, { passive: false });
+    window.addEventListener(type, preventPinch, pinchOptions);
   }
+
+  // A second finger can join after a one-finger scroll has already started.
+  // Check all screen touches, including fingers on different scroll containers.
+  function preventMultiTouchZoom(event) {
+    if (event.touches.length > 1) preventPinch(event);
+  }
+  window.addEventListener('touchstart', preventMultiTouchZoom, pinchOptions);
+  window.addEventListener('touchmove', preventMultiTouchZoom, pinchOptions);
 
   function resizeTextarea(field) {
     if (!field.getClientRects().length) return;

@@ -1,7 +1,7 @@
 // Evangelism Tracker - Service Worker
 // Keep this simple during local development so stale app code does not
 // stick around and break the UI on repeated testing.
-const CACHE_NAME = 'evangelism-tracker-v125';
+const CACHE_NAME = 'evangelism-tracker-v127';
 const STATIC_ASSETS = [
   '',
   'index.html',
@@ -58,6 +58,8 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (request.method !== 'GET') return;
+  // Never serve a cached release probe or save it as a navigation fallback.
+  if (new URL(request.url).searchParams.has('gw-release-check')) return;
 
   event.respondWith(
     fetch(request, { cache: 'no-store' })
