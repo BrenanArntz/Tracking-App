@@ -1502,18 +1502,13 @@
         <button type="button" class="btn outline" id="close-recent-witness-chats">Done</button>
       </div>
     </dialog>
-    <dialog id="calendar-day-picker" aria-labelledby="calendar-day-title" aria-describedby="calendar-day-total">
-      <header class="calendar-day-heading">
-        <div>
-          <p class="calendar-day-caption">Your witnessing log</p>
-          <h2 id="calendar-day-title" tabindex="-1" autofocus></h2>
-          <p id="calendar-day-total"></p>
-        </div>
-        <button type="button" class="icon-button" id="close-calendar-day" aria-label="Close day’s chats">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg>
-        </button>
-      </header>
-      <div id="calendar-day-chats"></div>
+    <dialog id="calendar-day-picker" aria-labelledby="calendar-day-title" aria-describedby="calendar-day-date">
+      <h2 id="calendar-day-title">Witnessing log</h2>
+      <p id="calendar-day-date" class="subtitle"></p>
+      <ul id="calendar-day-chats" class="log-list recent-witness-chats-list"></ul>
+      <div class="form-actions">
+        <button type="button" class="btn outline" id="close-calendar-day">Done</button>
+      </div>
     </dialog>
     <dialog id="voice-memo" aria-labelledby="voice-memo-title">
       <div id="voice-processing-wave" hidden aria-hidden="true">

@@ -8557,6 +8557,34 @@ async function loadWitnessChats(chatIds, startHours = 0, endHours = 24) {
   return (data || []).map(mapRecentWitnessChat);
 }
 
+function createWitnessChatListItem(chat, sourceDialog) {
+  const item = document.createElement('li');
+  item.className = 'log-item';
+  const tagsHtml = (chat.evangelists || []).map(participant => {
+    const name = getEvangelistName(participant);
+    return `<span class="tag ${name === chat.authorName ? 'logged-by' : ''}">${escapeHtml(name)}</span>`;
+  }).join('');
+  const photoUrl = typeof chat.photo === 'string' ? chat.photo.trim() : '';
+  const photoHtml = photoUrl && !['null', 'undefined'].includes(photoUrl.toLowerCase())
+    ? `<img src="${escapeHtml(photoUrl)}" alt="Conversation photo" class="log-photo" />`
+    : '';
+  item.innerHTML = `
+    <div class="log-item-header">
+      <span class="log-item-title"></span>
+      <span class="log-item-date">${escapeHtml(chat.date || '')}</span>
+    </div>
+    <div class="evangelist-tags">${tagsHtml}</div>
+    ${chat.location ? `<div class="log-item-location">${escapeHtml(chat.location)}</div>` : ''}
+    ${chat.church ? `<div class="log-item-location"><strong>Church:</strong> ${escapeHtml(chat.church)}</div>` : ''}
+    <div class="log-progress"><span class="progress-symbol" aria-hidden="true">${getProgressSymbol(chat.progress)}</span><span class="progress-value">${escapeHtml(getProgressLabel(chat.progress))}</span></div>
+    ${photoHtml}
+    <p class="log-item-notes">${escapeHtml(chat.notes || 'No notes added.')}</p>
+    <div class="witness-chat-reactions"></div>
+  `;
+  setChatTitle(item.querySelector('.log-item-title'), chat, sourceDialog);
+  return { item, reactions: item.querySelector('.witness-chat-reactions') };
+}
+
 async function showRecentWitnessChats(person, startHours, endHours, period) {
   const dialog = document.getElementById('recent-witness-chats-dialog');
   const title = document.getElementById('recent-witness-chats-title');
@@ -8590,31 +8618,9 @@ async function showRecentWitnessChats(person, startHours, endHours, period) {
       return;
     }
     chats.forEach(chat => {
-      const item = document.createElement('li');
-      item.className = 'log-item';
-      const tagsHtml = (chat.evangelists || []).map(participant => {
-        const name = getEvangelistName(participant);
-        return `<span class="tag ${name === chat.authorName ? 'logged-by' : ''}">${escapeHtml(name)}</span>`;
-      }).join('');
-      const photoUrl = typeof chat.photo === 'string' ? chat.photo.trim() : '';
-      const photoHtml = photoUrl && !['null', 'undefined'].includes(photoUrl.toLowerCase())
-        ? `<img src="${escapeHtml(photoUrl)}" alt="Conversation photo" class="log-photo" />`
-        : '';
-      item.innerHTML = `
-        <div class="log-item-header">
-          <span class="log-item-title"></span>
-          <span class="log-item-date">${escapeHtml(chat.date || '')}</span>
-        </div>
-        <div class="evangelist-tags">${tagsHtml}</div>
-        ${chat.location ? `<div class="log-item-location">${escapeHtml(chat.location)}</div>` : ''}
-        ${chat.church ? `<div class="log-item-location"><strong>Church:</strong> ${escapeHtml(chat.church)}</div>` : ''}
-        <div class="log-progress"><span class="progress-symbol" aria-hidden="true">${getProgressSymbol(chat.progress)}</span><span class="progress-value">${escapeHtml(getProgressLabel(chat.progress))}</span></div>
-        ${photoHtml}
-        <p class="log-item-notes">${escapeHtml(chat.notes || 'No notes added.')}</p>
-        ${renderChatReactionControls(chat, reactions, reactionsUnavailable)}
-      `;
-      setChatTitle(item.querySelector('.log-item-title'), chat, dialog);
-      list.appendChild(item);
+      const entry = createWitnessChatListItem(chat, dialog);
+      entry.reactions.innerHTML = renderChatReactionControls(chat, reactions, reactionsUnavailable);
+      list.appendChild(entry.item);
     });
   } catch (error) {
     console.warn('Unable to load witness chats:', error);
@@ -8855,63 +8861,15 @@ function groupCalendarChats(logs) {
   return chatsByDate;
 }
 
-function createCalendarChatRow(chat) {
-  const row = document.createElement('article');
-  row.className = 'calendar-chat-row';
-  const appendText = (tagName, className, text) => {
-    if (!text) return;
-    const element = document.createElement(tagName);
-    element.className = className;
-    element.textContent = text;
-    row.append(element);
-  };
-
-  const progress = chatProgressOptions.find(option => Number(option.dataset.chatProgressChoice) === Number(chat.progress))
-    || chatProgressOptions[0];
-  appendText('p', 'calendar-chat-progress', [
-    progress.querySelector('.chat-progress-option-icon').textContent,
-    progress.querySelector('.chat-progress-option-label').textContent,
-  ].join(' '));
-
-  const title = document.createElement('h3');
-  row.append(title);
-  setChatTitle(title, chat, calendarDayPicker);
-
-  appendText('p', 'calendar-chat-meta', [formatChatTime(chat.chatTime), chat.location, chatLengthLabels.get(chat.chatDuration)].filter(Boolean).join(' · '));
-  const hearers = Number(chat.heardGospelCount) || 0;
-  const professions = Number(chat.professedCount) || 0;
-  appendText('p', 'calendar-chat-info', [
-    hearers && `${hearers} heard the gospel`,
-    professions && `${professions} professed faith`,
-  ].filter(Boolean).join(' · '));
-  const witnesses = getEvangelistNames(chat.evangelists).filter(Boolean);
-  if (witnesses.length) appendText('p', 'calendar-chat-info', 'With ' + witnesses.join(', '));
-  if (chat.church) appendText('p', 'calendar-chat-info', 'Church: ' + chat.church);
-  appendText('blockquote', 'calendar-chat-notes', chat.notes);
-
-  const photoUrl = typeof chat.photo === 'string' ? chat.photo.trim() : '';
-  if (photoUrl && !['null', 'undefined'].includes(photoUrl.toLowerCase())) {
-    const photo = document.createElement('img');
-    photo.className = 'calendar-chat-photo';
-    photo.src = photoUrl;
-    photo.alt = 'Conversation photo';
-    photo.loading = 'lazy';
-    row.append(photo);
-  }
-  const reactions = document.createElement('div');
-  row.append(reactions);
-  return { row, reactions };
-}
-
 async function showCalendarDayChats(dateLabel, chats) {
   const request = ++calendarDayRequest;
   const userId = currentUser?.authUserId;
   const sorted = [...chats].sort((first, second) => String(second.chatTime || '').localeCompare(String(first.chatTime || ''))
     || getLogCreatedAtTime(second) - getLogCreatedAtTime(first));
-  const rows = sorted.map(createCalendarChatRow);
-  document.getElementById('calendar-day-title').textContent = dateLabel;
-  document.getElementById('calendar-day-total').textContent = calendarChatCount(rows.length);
-  document.getElementById('calendar-day-chats').replaceChildren(...rows.map(({ row }) => row));
+  const rows = sorted.map(chat => createWitnessChatListItem(chat, calendarDayPicker));
+  document.getElementById('calendar-day-title').textContent = 'Witnessing log';
+  document.getElementById('calendar-day-date').textContent = dateLabel;
+  document.getElementById('calendar-day-chats').replaceChildren(...rows.map(({ item }) => item));
   calendarDayPicker.scrollTop = 0;
   calendarDayPicker.showModal();
 
