@@ -62,7 +62,7 @@ Deno.serve(async request => {
 
     const { data: targetProfile, error: targetProfileError } = await adminClient
       .from('users')
-      .select('auth_user_id, role, group_id, email')
+      .select('auth_user_id, role, group_id, email, full_name')
       .eq('auth_user_id', targetAuthUserId)
       .maybeSingle();
     if (targetProfileError || !targetProfile) return jsonResponse({ error: 'The target user was not found.' }, 404);
@@ -75,6 +75,13 @@ Deno.serve(async request => {
         && callerProfile.role === 'admin'
         && targetProfile.role === 'member');
     if (!canDelete) return jsonResponse({ error: 'You do not have permission to delete this user.' }, 403);
+
+    // Preserve chat attribution as a name before deleting either the Auth account or profile.
+    const { error: chatAuthorError } = await adminClient
+      .from('chat_logs')
+      .update({ author_id: targetProfile.full_name })
+      .eq('author_id', targetProfile.auth_user_id);
+    if (chatAuthorError) return jsonResponse({ error: chatAuthorError.message }, 500);
 
     let authUserId = targetProfile.auth_user_id;
     const findAuthUserByEmail = async () => {

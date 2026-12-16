@@ -3928,6 +3928,36 @@ select option { background: var(--bg-elevated); color: var(--text-primary); }
 .chat-record-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .chat-record-actions .btn { flex: 1 1 auto; width: auto; }
 .chat-record-dialog .btn.outline.danger, .chat-delete-action { color: var(--error); }
+.member-delete-dialog {
+  width: min(calc(100% - 1.5rem), 440px);
+  max-height: calc(100dvh - 2em - 6px);
+  padding: .9rem;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 12px 36px var(--dialog-shadow);
+  line-height: 1.5;
+}
+.member-delete-dialog::backdrop { background: var(--dialog-overlay); backdrop-filter: blur(2px); }
+.member-delete-dialog :is(h2, p) { margin: 0; }
+.member-delete-dialog h2 { margin-bottom: .35rem; font-size: 1.15rem; }
+.member-delete-dialog label { display: grid; gap: .25rem; margin-block: .85rem; font-weight: 650; }
+.member-delete-dialog input {
+  width: 100%;
+  min-height: 44px;
+  padding: .55rem;
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+}
+.member-delete-dialog .form-actions { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; }
+.member-delete-dialog .btn { width: auto; min-height: 44px; padding: .45rem .8rem; }
+.member-delete-dialog #confirm-member-deletion { color: var(--error); }
+.member-delete-dialog #confirm-member-deletion:disabled { opacity: .55; }
 #edit-modal { width: min(100% - 2 * var(--app-gutter), var(--app-width) - 2 * var(--app-gutter)); padding: clamp(12px, 3vw, 16px); }
 #edit-modal .chat-entry-save-actions { flex-wrap: wrap; }
 #delete-edited-chat { width: 44px; min-height: 44px; padding: 0; color: var(--error); }

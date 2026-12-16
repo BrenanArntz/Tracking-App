@@ -1089,6 +1089,19 @@
         </div>
       </form>
     </dialog>
+    <dialog id="member-deletion-confirmation" class="member-delete-dialog" aria-labelledby="member-deletion-title" aria-describedby="member-deletion-description">
+      <h2 id="member-deletion-title">Delete this member?</h2>
+      <p id="member-deletion-description"></p>
+      <form id="member-deletion-form">
+        <label for="member-deletion-name">Type the member's name to confirm
+          <input id="member-deletion-name" type="text" autocomplete="off" spellcheck="false" required>
+        </label>
+        <div class="form-actions">
+          <button type="button" class="btn outline" id="cancel-member-deletion">Cancel</button>
+          <button type="submit" class="btn outline danger" id="confirm-member-deletion" disabled>Delete member</button>
+        </div>
+      </form>
+    </dialog>
 
     <!-- TEAM PHOTO EDIT MODAL -->
     <div id="edit-team-photo-modal" class="modal">

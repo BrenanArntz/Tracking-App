@@ -67,7 +67,7 @@ $$;
 CREATE TABLE IF NOT EXISTS chat_logs (
   id TEXT PRIMARY KEY,
   group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
-  author_id TEXT REFERENCES users(auth_user_id) ON DELETE SET NULL,
+  author_id TEXT,
   person_name TEXT NOT NULL,
   log_date DATE NOT NULL,
   chat_time TIME,
@@ -280,12 +280,7 @@ BEGIN
     EXECUTE 'ALTER TABLE public.users ADD CONSTRAINT users_pkey PRIMARY KEY (auth_user_id)';
   END IF;
 
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint
-    WHERE conrelid = 'public.chat_logs'::REGCLASS AND conname = 'chat_logs_author_id_fkey'
-  ) THEN
-    EXECUTE 'ALTER TABLE public.chat_logs ADD CONSTRAINT chat_logs_author_id_fkey FOREIGN KEY (author_id) REFERENCES public.users(auth_user_id) ON DELETE SET NULL';
-  END IF;
+  EXECUTE 'ALTER TABLE public.chat_logs DROP CONSTRAINT IF EXISTS chat_logs_author_id_fkey';
 
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint
@@ -744,7 +739,7 @@ AS $$
   SELECT
     chat_logs.id,
     chat_logs.author_id,
-    COALESCE(users.full_name, ''),
+    COALESCE(users.full_name, chat_logs.author_id, ''),
     groups.name,
     chat_logs.person_name,
     chat_logs.log_date,
@@ -799,7 +794,7 @@ SECURITY DEFINER
 SET search_path = ''
 STABLE
 AS $$
-  SELECT chat_logs.id, chat_logs.author_id, COALESCE(users.full_name, ''), groups.name,
+  SELECT chat_logs.id, chat_logs.author_id, COALESCE(users.full_name, chat_logs.author_id, ''), groups.name,
     chat_logs.person_name, chat_logs.log_date, chat_logs.chat_time, chat_logs.chat_duration,
     ARRAY(SELECT COALESCE((SELECT participant_user.full_name FROM public.users AS participant_user
       WHERE participant_user.auth_user_id = participant.value LIMIT 1), participant.value)
@@ -848,7 +843,7 @@ SECURITY DEFINER
 SET search_path = ''
 STABLE
 AS $$
-  SELECT chat_logs.id, chat_logs.author_id, COALESCE(users.full_name, ''), groups.name,
+  SELECT chat_logs.id, chat_logs.author_id, COALESCE(users.full_name, chat_logs.author_id, ''), groups.name,
     chat_logs.person_name, chat_logs.log_date, chat_logs.chat_time, chat_logs.chat_duration,
     chat_logs.evangelists, chat_logs.progress,
     chat_logs.heard_gospel_count, chat_logs.professed_count, chat_logs.notes,

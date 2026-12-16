@@ -812,7 +812,7 @@ async function loadChatLogsFromSupabase({ requireFresh = false } = {}) {
       id: log.id,
       groupId: log.group_id || '',
       authorId: log.author_id,
-      authorName: authors.get(log.author_id) || log.author_name || '',
+      authorName: authors.get(String(log.author_id)) || log.author_name || log.author_id || '',
       groupName: log.group_name || log.groups?.name || getEffectiveGroupName(),
       name: log.person_name,
       date: log.log_date,
@@ -7467,7 +7467,7 @@ function renderMemberLinkSuggestions() {
     nameLabel.textContent = name;
     const actionLabel = document.createElement('span');
     actionLabel.className = 'member-link-suggestion-action';
-    actionLabel.textContent = 'Link Member';
+    actionLabel.textContent = ' Link Member';
     button.append(nameLabel, actionLabel);
     list.appendChild(button);
   });
@@ -10107,19 +10107,52 @@ document.getElementById('edit-user-form').addEventListener('submit', async (e) =
   }
 });
 
+const memberDeletionDialog = document.getElementById('member-deletion-confirmation');
+const memberDeletionForm = document.getElementById('member-deletion-form');
+const memberDeletionNameInput = document.getElementById('member-deletion-name');
+const memberDeletionSubmit = document.getElementById('confirm-member-deletion');
+
+function openMemberDeletionConfirmation(memberName, groupName = null) {
+  const expectedName = String(memberName || '').trim();
+  memberDeletionForm.reset();
+  memberDeletionDialog.returnValue = '';
+  memberDeletionNameInput.dataset.expectedName = expectedName;
+  document.getElementById('member-deletion-description').textContent = groupName
+    ? `Are you sure you want to delete ${expectedName} and the team "${groupName}"? This cannot be undone.`
+    : `Are you sure you want to delete ${expectedName}? This cannot be undone.`;
+  memberDeletionSubmit.textContent = groupName ? 'Delete director and team' : 'Delete member';
+  memberDeletionSubmit.disabled = true;
+
+  return new Promise(resolve => {
+    memberDeletionDialog.addEventListener('close', () => {
+      resolve(memberDeletionDialog.returnValue === 'confirm');
+    }, { once: true });
+    memberDeletionDialog.showModal();
+    memberDeletionNameInput.focus();
+  });
+}
+
+memberDeletionNameInput.addEventListener('input', () => {
+  const expected = memberDeletionNameInput.dataset.expectedName || '';
+  memberDeletionSubmit.disabled = memberDeletionNameInput.value.trim().toLocaleLowerCase()
+    !== expected.toLocaleLowerCase();
+});
+memberDeletionForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const expected = memberDeletionNameInput.dataset.expectedName || '';
+  if (memberDeletionNameInput.value.trim().toLocaleLowerCase() !== expected.toLocaleLowerCase()) return;
+  memberDeletionDialog.close('confirm');
+});
+document.getElementById('cancel-member-deletion').addEventListener('click', () => memberDeletionDialog.close());
+
 window.deleteUser = async function(userId, groupNameToDelete = null) {
-  const confirmMsg = groupNameToDelete
-    ? `Delete director account and group "${groupNameToDelete}"?`
-    : 'Delete this user account?';
-
-  if (!confirm(confirmMsg)) return;
-
   const team = await loadTeamDataFromSupabase();
   const targetUser = team.find(m => m.authUserId === userId);
   if (!targetUser || !canManageUser(targetUser)) {
     alert('You do not have permission to delete this account.');
     return;
   }
+  if (!await openMemberDeletionConfirmation(targetUser.name, groupNameToDelete)) return;
 
   const supabase = window.getSupabaseClient ? window.getSupabaseClient() : null;
 
@@ -10167,6 +10200,12 @@ window.deleteUser = async function(userId, groupNameToDelete = null) {
 
     let localTeam = getStoredArray('evangelism_team');
     localTeam = localTeam.filter(m => m.authUserId !== userId);
+    const localLogs = getStoredArray('evangelism_logs').map(log => (
+      String(log.authorId) === String(userId)
+        ? { ...log, authorId: targetUser.name, authorName: targetUser.name }
+        : log
+    ));
+    localStorage.setItem('evangelism_logs', JSON.stringify(localLogs));
 
     if (groupNameToDelete) {
       localTeam = localTeam.filter(m => m.groupName !== groupNameToDelete);
