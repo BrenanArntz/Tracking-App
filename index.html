@@ -2,7 +2,7 @@
 <html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>GoWitness</title>
   <link rel="icon" href="icons/gowitness-mark.svg?v=x02" type="image/svg+xml" sizes="any">
   <link rel="icon" href="icons/favicon-32.png?v=x02" type="image/png" sizes="32x32">
@@ -17,7 +17,7 @@
   <meta name="apple-mobile-web-app-title" content="GoWitness">
   <link rel="apple-touch-icon" href="icons/gowitness-x02-180.png" sizes="180x180">
   
-  <link rel="stylesheet" href="style.css?v=104">
+  <link rel="stylesheet" href="style.css?v=106">
 </head>
 <body>
   <svg hidden aria-hidden="true">
@@ -1502,14 +1502,6 @@
         <button type="button" class="btn outline" id="close-recent-witness-chats">Done</button>
       </div>
     </dialog>
-    <dialog id="calendar-day-picker" aria-labelledby="calendar-day-title" aria-describedby="calendar-day-date">
-      <h2 id="calendar-day-title">Witnessing log</h2>
-      <p id="calendar-day-date" class="subtitle"></p>
-      <ul id="calendar-day-chats" class="log-list recent-witness-chats-list"></ul>
-      <div class="form-actions">
-        <button type="button" class="btn outline" id="close-calendar-day">Done</button>
-      </div>
-    </dialog>
     <dialog id="voice-memo" aria-labelledby="voice-memo-title">
       <div id="voice-processing-wave" hidden aria-hidden="true">
         <i></i><i></i><i></i><i></i><i></i><i></i><i></i>
@@ -1616,7 +1608,7 @@
   <script src="release-history.js"></script>
   <script src="release-notes.js"></script>
   <script src="weekly-goals.js?v=3"></script>
-  <script src="app.js?v=101"></script>
+  <script src="app.js?v=102"></script>
   <script src="form-fields.js?v=3"></script>
   <script>
     if ('serviceWorker' in navigator) {

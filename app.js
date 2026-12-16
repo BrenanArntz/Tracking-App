@@ -1926,6 +1926,8 @@ const moreMenuToggle = document.getElementById('more-menu-toggle');
 const moreMenu = document.getElementById('more-menu');
 const chatProgressPicker = document.getElementById('chat-progress-picker');
 const recentWitnessChatsDialog = document.getElementById('recent-witness-chats-dialog');
+let recentWitnessChatsRequest = 0;
+let calendarDayDialogWasOpened = false;
 const chatProgressSelect = document.getElementById('chat-progress');
 const chatProgressTrigger = document.getElementById('chat-progress-trigger');
 let chatProgressMode = 'new';
@@ -1936,18 +1938,35 @@ const chatDurationSelect = document.getElementById('chat-duration');
 
 // Home Screen installation guides share one expansion slot.
 const installCard = document.getElementById('home-install');
-const deviceButtons = installCard.querySelectorAll('button[aria-controls]');
-if (navigator.standalone) installCard.hidden = true;
-for (const button of deviceButtons) {
-  button.addEventListener('click', () => {
-    const opening = button.getAttribute('aria-expanded') !== 'true';
-    for (const device of deviceButtons) {
-      const expanded = opening && button === device;
-      device.setAttribute('aria-expanded', String(expanded));
-      document.getElementById(device.getAttribute('aria-controls')).hidden = !expanded;
-    }
-    if (opening) installCard.scrollIntoView({ block: 'nearest' });
-  });
+if (installCard) {
+  const standaloneDisplayQuery = window.matchMedia?.(
+    '(display-mode: standalone), (display-mode: minimal-ui), (display-mode: fullscreen), (display-mode: window-controls-overlay)'
+  );
+  const isAccessedAsWebApp = () => Boolean(
+    window.navigator.standalone === true
+    || standaloneDisplayQuery?.matches
+    || document.referrer.startsWith('android-app://')
+  );
+  const syncInstallCardVisibility = () => {
+    if (!isAccessedAsWebApp()) return;
+    installCard.hidden = true;
+    installCard.remove();
+  };
+  syncInstallCardVisibility();
+  standaloneDisplayQuery?.addEventListener?.('change', syncInstallCardVisibility);
+
+  const deviceButtons = installCard.querySelectorAll('button[aria-controls]');
+  for (const button of deviceButtons) {
+    button.addEventListener('click', () => {
+      const opening = button.getAttribute('aria-expanded') !== 'true';
+      for (const device of deviceButtons) {
+        const expanded = opening && button === device;
+        device.setAttribute('aria-expanded', String(expanded));
+        document.getElementById(device.getAttribute('aria-controls')).hidden = !expanded;
+      }
+      if (opening) installCard.scrollIntoView({ block: 'nearest' });
+    });
+  }
 }
 
 // Keep dashboard summaries on Home, weekly goals on Home, and the full log on its own tab.
@@ -8586,6 +8605,8 @@ function createWitnessChatListItem(chat, sourceDialog) {
 }
 
 async function showRecentWitnessChats(person, startHours, endHours, period) {
+  const request = ++recentWitnessChatsRequest;
+  calendarDayDialogWasOpened = false;
   const dialog = document.getElementById('recent-witness-chats-dialog');
   const title = document.getElementById('recent-witness-chats-title');
   const subtitle = document.getElementById('recent-witness-chats-date');
@@ -8611,6 +8632,8 @@ async function showRecentWitnessChats(person, startHours, endHours, period) {
       console.warn('Unable to load recent chat reactions:', error);
       reactionsUnavailable = true;
     }
+
+    if (!dialog.open || request !== recentWitnessChatsRequest) return;
 
     list.innerHTML = '';
     if (!chats.length) {
@@ -8837,9 +8860,6 @@ dashboardScreen.addEventListener('touchend', () => {
 });
 dashboardScreen.addEventListener('touchcancel', cancelHomePull);
 
-const calendarDayPicker = document.getElementById('calendar-day-picker');
-let calendarDayRequest = 0;
-
 function calendarChatCount(count) {
   return `${count} ${count === 1 ? 'chat' : 'chats'}`;
 }
@@ -8862,16 +8882,21 @@ function groupCalendarChats(logs) {
 }
 
 async function showCalendarDayChats(dateLabel, chats) {
-  const request = ++calendarDayRequest;
+  const request = ++recentWitnessChatsRequest;
+  calendarDayDialogWasOpened = true;
   const userId = currentUser?.authUserId;
   const sorted = [...chats].sort((first, second) => String(second.chatTime || '').localeCompare(String(first.chatTime || ''))
     || getLogCreatedAtTime(second) - getLogCreatedAtTime(first));
-  const rows = sorted.map(chat => createWitnessChatListItem(chat, calendarDayPicker));
-  document.getElementById('calendar-day-title').textContent = 'Witnessing log';
-  document.getElementById('calendar-day-date').textContent = dateLabel;
-  document.getElementById('calendar-day-chats').replaceChildren(...rows.map(({ item }) => item));
-  calendarDayPicker.scrollTop = 0;
-  calendarDayPicker.showModal();
+  const dialog = recentWitnessChatsDialog;
+  const title = document.getElementById('recent-witness-chats-title');
+  const subtitle = document.getElementById('recent-witness-chats-date');
+  const list = document.getElementById('recent-witness-chats-list');
+  const rows = sorted.map(chat => createWitnessChatListItem(chat, dialog));
+  title.textContent = 'Witnessing log';
+  subtitle.textContent = dateLabel;
+  list.replaceChildren(...rows.map(({ item }) => item));
+  dialog.scrollTop = 0;
+  if (!dialog.open) dialog.showModal();
 
   let reactions = [];
   let unavailable = false;
@@ -8881,15 +8906,15 @@ async function showCalendarDayChats(dateLabel, chats) {
     console.warn('Unable to load calendar chat reactions:', error);
     unavailable = true;
   }
-  if (!calendarDayPicker.open || request !== calendarDayRequest || userId !== currentUser?.authUserId) return;
+  if (!dialog.open || request !== recentWitnessChatsRequest || userId !== currentUser?.authUserId) return;
   rows.forEach((entry, index) => {
     entry.reactions.innerHTML = renderChatReactionControls(sorted[index], reactions, unavailable);
   });
 }
 
-document.getElementById('close-calendar-day').addEventListener('click', () => calendarDayPicker.close());
-calendarDayPicker.addEventListener('close', () => {
-  if (document.querySelector('dialog:modal, .modal.active')) return;
+recentWitnessChatsDialog.addEventListener('close', () => {
+  if (!calendarDayDialogWasOpened || document.querySelector('dialog:modal, .modal.active')) return;
+  calendarDayDialogWasOpened = false;
   document.querySelector('#chat-calendar-days [aria-pressed="true"]')?.focus({ preventScroll: true });
 });
 
